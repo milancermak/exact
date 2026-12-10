@@ -50,6 +50,10 @@ impl NativeContext {
 pub trait RustNative: 'static {
     /// Start this host-pinned native runtime after first pixel (`data_ready`)
     /// and return its handler for [`crate::Request::rust_native`] payloads.
+    ///
+    /// Tie the lifetime of any spawned background workers or daemons to an RAII
+    /// handle owned by the returned [`crate::NativeHandler`] closure so they
+    /// shut down cleanly when the host session ends.
     fn start(self, context: NativeContext) -> crate::NativeHandler;
 }
 
@@ -92,26 +96,32 @@ impl std::fmt::Debug for RustNativeInstall {
     }
 }
 
-/// Construct a [`RustNativeInstall`] for a `rust.native` expression at compile time.
-#[macro_export]
-macro_rules! rust_native {
-    ($make:expr) => {
-        $crate::RustNativeInstall::from_fn(|context| $crate::RustNative::start($make, context))
-    };
-}
-
 /// Host session holder that starts [`RustNative`] lazily after first pixel and
 /// re-attaches it across `wasmi` OTA swaps of the underlying [`crate::Runner`].
 pub struct RustNativeSession {
-    install: Option<RustNativeInstall>,
-    active: Option<ActiveRustNative>,
-    pending: Vec<crate::RequestOut>,
+    phase: Phase,
+}
+
+enum Phase {
+    Disabled,
+    Waiting {
+        install: RustNativeInstall,
+        pending: Vec<crate::RequestOut>,
+    },
+    Started(ActiveRustNative),
 }
 
 struct ActiveRustNative {
     slot: crate::Native,
     handler: crate::NativeHandler,
     target: Arc<Mutex<Option<crate::Native>>>,
+}
+
+impl ActiveRustNative {
+    fn attach(&self, live_slot: crate::Native) {
+        *self.target.lock().unwrap_or_else(|e| e.into_inner()) = Some(live_slot.clone());
+        live_slot.host_rust(Some(self.handler.clone()));
+    }
 }
 
 impl Default for RustNativeSession {
@@ -121,75 +131,119 @@ impl Default for RustNativeSession {
 }
 
 impl RustNativeSession {
-    /// Create a session holder for `install` without starting it yet.
-    pub const fn new(install: Option<RustNativeInstall>) -> Self {
+    /// Create a disabled session holder in a `const` context.
+    pub const fn disabled() -> Self {
         Self {
-            install,
-            active: None,
-            pending: Vec::new(),
+            phase: Phase::Disabled,
         }
     }
 
-    /// Update the configured installer before activation.
+    /// Create a session holder for `install` without starting it yet.
+    pub fn new(install: Option<RustNativeInstall>) -> Self {
+        let phase = match install {
+            Some(install) => Phase::Waiting {
+                install,
+                pending: Vec::new(),
+            },
+            None => Phase::Disabled,
+        };
+        Self { phase }
+    }
+
+    /// Update the configured installer before activation; ignored once started.
     pub fn set_install(&mut self, install: Option<RustNativeInstall>) {
-        if install.is_none() {
-            self.pending.clear();
+        if matches!(self.phase, Phase::Started(_)) {
+            return;
         }
-        self.install = install;
+        self.phase = match install {
+            Some(install) => Phase::Waiting {
+                install,
+                pending: Vec::new(),
+            },
+            None => Phase::Disabled,
+        };
     }
 
     /// Whether the underlying `rust.native` runtime has already started.
     pub fn is_started(&self) -> bool {
-        self.active.is_some()
+        matches!(self.phase, Phase::Started(_))
     }
 
-    /// Park a pre-first-pixel `Request::rust_native` until [`Self::adopt`] starts
-    /// the host-pinned runtime, when one is configured (`install.is_some()`).
-    /// Returns `Some(request)` when ready to dispatch or when no runtime is configured.
+    /// Park a pre-first-pixel `Request::rust_native` until [`Self::activate`]
+    /// starts the host-pinned runtime when one is configured.
+    /// Returns `Some(request)` when already started or when no runtime is configured.
     pub fn try_defer(&mut self, request: crate::RequestOut) -> Option<crate::RequestOut> {
-        if self.install.is_some() && self.active.is_none() {
-            self.pending.push(request);
-            None
-        } else {
-            Some(request)
+        match &mut self.phase {
+            Phase::Waiting { pending, .. } => {
+                pending.push(request);
+                None
+            }
+            Phase::Disabled | Phase::Started(_) => Some(request),
         }
     }
 
-    /// Take all pre-first-pixel `Request::rust_native` items parked by [`Self::try_defer`].
-    pub fn take_pending(&mut self) -> Vec<crate::RequestOut> {
-        std::mem::take(&mut self.pending)
+    /// Synchronize session state across host/runner replacement:
+    /// - Before activation, discards any pre-first-pixel requests parked for
+    ///   the replaced runner so stale ticket numbers never collide with the new
+    ///   runner.
+    /// - Once started, immediately installs `Hosted.rust` and retargets
+    ///   `slot.changed(...)` onto `live_slot` without waiting for another
+    ///   first-pixel activation.
+    pub fn host_replaced(&mut self, live_slot: crate::Native) {
+        match &mut self.phase {
+            Phase::Disabled => {}
+            Phase::Waiting { pending, .. } => pending.clear(),
+            Phase::Started(active) => active.attach(live_slot),
+        }
     }
 
-    /// Lazily start on first post-pixel adoption and wire both incoming calls
+    /// Lazily start on first post-pixel activation and wire both incoming calls
     /// (`live_slot.host_rust(...)`) and outgoing `slot.changed(...)` topics to
-    /// `live_slot`, preserving the live runtime across `wasmi` OTA swaps.
-    pub fn adopt(&mut self, live_slot: crate::Native, agent: bool, dirs: Option<[PathBuf; 3]>) {
-        let Some(install) = self.install.as_ref() else {
-            return;
-        };
-        let active = self.active.get_or_insert_with(|| {
-            let slot = crate::Native::default();
-            let target = Arc::new(Mutex::new(None::<crate::Native>));
-            let relay_target = target.clone();
-            slot.on_changed(Some(Arc::new(move |topic| {
-                let current = relay_target
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .clone();
-                if let Some(live) = current {
-                    live.changed(topic);
-                }
-            })));
-            let context = NativeContext::new(slot.clone(), agent, dirs);
-            let handler = install.start(context);
-            ActiveRustNative {
-                slot,
-                handler,
-                target,
+    /// `live_slot`, returning any pre-first-pixel `Request::rust_native` items
+    /// parked for the current runner so the caller dispatches them immediately.
+    #[must_use = "pending rust.native requests must be dispatched after activation"]
+    pub fn activate(
+        &mut self,
+        live_slot: crate::Native,
+        agent: bool,
+        dirs: Option<[PathBuf; 3]>,
+    ) -> Vec<crate::RequestOut> {
+        match &mut self.phase {
+            Phase::Disabled => Vec::new(),
+            Phase::Started(active) => {
+                active.attach(live_slot);
+                Vec::new()
             }
-        });
-        *active.target.lock().unwrap_or_else(|e| e.into_inner()) = Some(live_slot.clone());
-        live_slot.host_rust(Some(active.handler.clone()));
+            Phase::Waiting { .. } => {
+                let Phase::Waiting { install, pending } =
+                    std::mem::replace(&mut self.phase, Phase::Disabled)
+                else {
+                    unreachable!();
+                };
+                let slot = crate::Native::default();
+                let target = Arc::new(Mutex::new(None::<crate::Native>));
+                let relay_target = target.clone();
+                slot.on_changed(Some(Arc::new(move |topic| {
+                    let current = relay_target
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .clone();
+                    if let Some(live) = current {
+                        live.changed(topic);
+                    }
+                })));
+                let context = NativeContext::new(slot.clone(), agent, dirs);
+                let handler = install.start(context);
+                let active = ActiveRustNative {
+                    slot,
+                    handler,
+                    target,
+                };
+                active.attach(live_slot);
+                self.phase = Phase::Started(active);
+                pending
+            }
+        }
     }
 }
 
@@ -443,7 +497,31 @@ mod tests {
             t1.lock().unwrap().push(topic.to_owned());
         })));
 
-        session.adopt(
+        // Pre-activation host replacement discards parked requests from the old runner.
+        let stale = crate::RequestOut {
+            ticket: 1,
+            target: String::new(),
+            request: Request::rust_native(vec![1, 2, 3]),
+            class: crate::RequestClass::Ordered,
+            forced: false,
+            completion: None,
+        };
+        assert!(session.try_defer(stale).is_none());
+        session.host_replaced(Native::default());
+        assert!(!session.is_started());
+        assert_eq!(starts.load(Ordering::SeqCst), 0);
+
+        let parked = crate::RequestOut {
+            ticket: 1,
+            target: String::new(),
+            request: Request::rust_native(vec![9, 8]),
+            class: crate::RequestClass::Ordered,
+            forced: false,
+            completion: None,
+        };
+        assert!(session.try_defer(parked).is_none());
+
+        let pending = session.activate(
             slot1.clone(),
             true,
             Some([
@@ -452,6 +530,8 @@ mod tests {
                 PathBuf::from("/t"),
             ]),
         );
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].request.body, vec![9, 8]);
         assert!(session.is_started());
         assert_eq!(starts.load(Ordering::SeqCst), 1);
 
@@ -466,7 +546,8 @@ mod tests {
         let _ = rx1.recv().unwrap();
         assert_eq!(*topics1.lock().unwrap(), vec!["status".to_string()]);
 
-        // Simulate OTA swap onto a new runner's Native slot: runtime is NOT restarted,
+        // Simulate host replacement / OTA swap onto a new runner's Native slot:
+        // runtime is NOT restarted, Hosted.rust attaches immediately via host_replaced(),
         // and slot.changed("status") now wakes generation 2.
         let slot2 = Native::default();
         let topics2 = Arc::new(Mutex::new(Vec::<String>::new()));
@@ -474,7 +555,7 @@ mod tests {
         slot2.on_changed(Some(Arc::new(move |topic| {
             t2.lock().unwrap().push(topic.to_owned());
         })));
-        session.adopt(slot2.clone(), true, None);
+        session.host_replaced(slot2.clone());
         assert_eq!(starts.load(Ordering::SeqCst), 1);
         let h2 = slot2.rust_handler().expect("installed on generation 2");
         let (tx2, rx2) = std::sync::mpsc::channel();

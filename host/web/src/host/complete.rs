@@ -175,6 +175,16 @@ impl<D: DataSource> Host<D> {
         if r.request.is_auth() {
             return self.emit_auth(r, batch);
         }
+        if r.request.is_rust_native() {
+            immediate.push((
+                r.ticket,
+                Outcome::Failed {
+                    kind: FailureKind::Unsupported,
+                    message: "no rust.native module here takes calls".into(),
+                },
+            ));
+            return;
+        }
         let Some(r) = self.canvas_capture_request(r, batch, immediate) else {
             return;
         };
@@ -294,5 +304,48 @@ mod tests {
         h.runner.data().release = Some(4);
         press(&mut h, "nudge");
         assert!(h.parked.is_empty(), "a request released runs");
+    }
+
+    #[test]
+    fn web_host_fails_rust_native_with_unsupported_rather_than_net_fetch_refusal() {
+        crate::link::link_for_tests();
+        #[derive(Default)]
+        struct RustNativeSource {
+            outcome: Option<Outcome>,
+        }
+        impl DataSource for RustNativeSource {
+            fn query(&mut self, name: &str, _: &[Value]) -> Result<Value, DataError> {
+                Err(DataError::UnknownSource(name.into()))
+            }
+            fn answer(&mut self, _: &mut Store, _: &str, _: &[Value]) -> Result<Answer, DataError> {
+                Ok(Answer::Later(Request::rust_native(vec![0xFF, 0x00, 0xA1])))
+            }
+            fn parse(
+                &mut self,
+                _: &mut Store,
+                _: &str,
+                _: &[Value],
+                outcome: Outcome,
+            ) -> Result<Answer, DataError> {
+                self.outcome = Some(outcome);
+                Ok(Answer::Now(Value::Number(0.0)))
+            }
+        }
+        let plan = contract::compile(
+            "component App\n  resource r = ping() as shape number\n  view\n    text `${r}`\n",
+        )
+        .unwrap()
+        .encode();
+        let (mut h, batch) =
+            Host::boot(&plan, RustNativeSource::default(), Default::default(), "/").unwrap();
+        // No HTTP request is emitted to the browser batch; it settles immediately as Unsupported.
+        assert!(!batch.contains("exact-rust:"), "{batch}");
+        match h.runner.data().outcome.as_ref() {
+            Some(Outcome::Failed {
+                kind: exact_runner::FailureKind::Unsupported,
+                message,
+            }) => assert!(message.contains("rust.native"), "{message}"),
+            other => panic!("expected FailureKind::Unsupported, got {other:?}"),
+        }
     }
 }

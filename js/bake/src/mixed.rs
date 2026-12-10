@@ -148,3 +148,39 @@ pub(crate) fn compile_web_script(script_path: &Path) -> Result<Vec<u8>, String> 
     crate::compile_bytecode(&stage.0, &tools.hermesc)?;
     std::fs::read(stage.0.join("app.hbc")).map_err(|e| e.to_string())
 }
+
+/// Emit `linux.rs` for a TypeScript or mixed (`app.ts` + `rust.data`) app,
+/// wiring host-pinned `rust.native` when declared in `app.json`.
+pub(crate) fn linux_rs(
+    compat: &exact_bake::Compat,
+    manifest: &contract::Manifest,
+) -> Result<String, String> {
+    let native = manifest.rust_native()?;
+    let helper = exact_bake::host::rust_native_helper("linux", native.as_ref());
+    let composed = if native.is_some() {
+        "exact_painted::Composed { packages: exact_packages(), hatches: exact_hatches(), rust_native: exact_rust_native(), ..Default::default() }"
+    } else {
+        "exact_painted::Composed { packages: exact_packages(), hatches: exact_hatches(), ..Default::default() }"
+    };
+    Ok(format!("{helper}{}", compat.linux_main(composed)))
+}
+
+/// Emit `host.rs` for an Apple TypeScript or mixed (`app.ts` + `rust.data`) app,
+/// wiring host-pinned `rust.native` when declared in `app.json`.
+pub(crate) fn apple_host_rs(
+    platform: &str,
+    host: &str,
+    new: &str,
+    manifest: &contract::Manifest,
+) -> Result<String, String> {
+    let native = manifest.rust_native()?;
+    let helper = exact_bake::host::rust_native_helper(platform, native.as_ref());
+    let rn = if native.is_some() {
+        ", rust_native = exact_rust_native()"
+    } else {
+        ""
+    };
+    Ok(format!(
+        "include!(concat!(env!(\"OUT_DIR\"), \"/baked.rs\"));\n{helper}{host}::host!(AppData, exact_plan(), exact_compat(), {new}app_data; linked = EXACT_LINKED{rn});\n"
+    ))
+}

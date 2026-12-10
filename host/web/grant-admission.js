@@ -395,7 +395,7 @@ export function timeoutRefusal(req, url = req.url ?? '') {
     if (!Number.isInteger(req.timeoutMs) || req.timeoutMs < 1 || req.timeoutMs > 3600000)
       return 'a request timeout must be 1 to 3600000 ms';
     if (req.stream && !req.upload) return 'a stream has no timeout';
-    if (req.storage != null || req.canvas || req.surface || ['exact-native:', 'exact-auth:', 'exact-share-ack:'].includes(url))
+    if (req.storage != null || req.canvas || req.surface || ['exact-native:', 'exact-rust:', 'exact-auth:', 'exact-share-ack:'].includes(url))
       return 'only HTTP takes a timeout';
   }
   return null;
@@ -404,7 +404,7 @@ export function timeoutRefusal(req, url = req.url ?? '') {
 // Request keepalive terms (`Request::keepalive_refusal`, LLP 1016 D4, LLP 1162).
 export function keepaliveRefusal(req, url = req.url ?? '') {
   if (!req.keepalive) return null;
-  if (req.storage != null || req.canvas || req.surface || req.listen || ['exact-native:', 'exact-auth:', 'exact-share-ack:', 'exact-process:'].includes(url))
+  if (req.storage != null || req.canvas || req.surface || req.listen || ['exact-native:', 'exact-rust:', 'exact-auth:', 'exact-share-ack:', 'exact-process:'].includes(url))
     return 'keepalive: only HTTP takes keepalive';
   if (req.stream || req.socket || req.bytes || req.streamOpen || req.upload || req.longPoll)
     return 'keepalive: a stream cannot use keepalive';

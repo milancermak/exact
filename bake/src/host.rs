@@ -793,7 +793,10 @@ include!(concat!(env!("OUT_DIR"), "/hatches.rs"));"#
     format!("{packages}\n{rust_native_fn}{main}")
 }
 
-fn rust_native_helper(platform: &str, rust_native: Option<&contract::RustNative>) -> String {
+/// Emit `fn exact_rust_native()` for a host crate (`exact_apple` on Apple,
+/// `exact_painted` on Linux/Windows/Android), or an empty string on Web or when
+/// `rust.native` is omitted.
+pub fn rust_native_helper(platform: &str, rust_native: Option<&contract::RustNative>) -> String {
     let Some(native) = rust_native else {
         return String::new();
     };
@@ -823,7 +826,7 @@ fn android_host(updates: bool, has_rust_native: bool) -> String {
         ""
     };
     let rust_native = if has_rust_native {
-        ", rust_native = exact_rust_native()"
+        ", rust_native = crate::exact_rust_native()"
     } else {
         ""
     };

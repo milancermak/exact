@@ -310,7 +310,7 @@ fn dependents(uses: Uses, inputs: &serde_json::Value, host_work: bool) -> Uses {
     if inputs["platform"] == "macos" {
         uses = uses.with(Capability::TextSelection);
     }
-    if host_work || placed || uses.has(Capability::Modules) {
+    if host_work || placed || uses.has(Capability::Modules) || inputs.get("rustNative").is_some() {
         uses = uses.with(Capability::Io);
     }
     if uses.has(Capability::Modules) {

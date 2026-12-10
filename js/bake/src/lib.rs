@@ -358,9 +358,7 @@ fn build_sources(
     contract::native::write_desktop_packages(platform, app, &baked.plan, &target, &out)?;
     contract::native::write_desktop_hatches(platform, app, &target, &out)?;
     if platform == "linux" {
-        let main = compat.linux_main(
-            "exact_painted::Composed { packages: exact_packages(), hatches: exact_hatches(), ..Default::default() }",
-        );
+        let main = mixed::linux_rs(&compat, &manifest)?;
         replace_changed(&out.join("linux.rs"), main.as_bytes())?;
     }
     {
@@ -418,13 +416,8 @@ fn build_sources(
             } else {
                 "None, std::ptr::null(), "
             };
-            replace_changed(
-                &out.join("host.rs"),
-                format!(
-                    "include!(concat!(env!(\"OUT_DIR\"), \"/baked.rs\"));\n{host}::host!(AppData, exact_plan(), exact_compat(), {new}app_data; linked = EXACT_LINKED);\n"
-                )
-                .as_bytes(),
-            )?;
+            let host_rs = mixed::apple_host_rs(platform, host, new, &manifest)?;
+            replace_changed(&out.join("host.rs"), host_rs.as_bytes())?;
         }
     }
     // Each captured source by name, not the app directory: Cargo scans a named

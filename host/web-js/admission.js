@@ -460,6 +460,9 @@ export function createRequestExecutor(appId, sourceSet, readBody = response => r
         : 'acknowledgeShare(id): id must be a canonical UUID string';
       return { status, headers: [['content-type', 'text/plain']], body: new TextEncoder().encode(msg) };
     }
+    if (req.url === 'exact-rust:') {
+      return { failed: 3, message: 'no rust.native module here takes calls' };
+    }
     const admitted = scopedGrantSet(sourceSet, req.scope);
     const why = grantError(admitted);
     if (why) return { failed: 2, message: why };

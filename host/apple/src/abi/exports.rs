@@ -9,54 +9,41 @@ macro_rules! host {
     // A generated entry names what it links (LLP 1047.001 D2, D3) after the
     // arguments, `; linked = EXACT_LINKED`, and invokes the export groups of
     // those capabilities itself; without it, every capability is linked.
-    ($data:ty, $plan:expr, $compat:expr $(; linked = $linked:expr)?) => {
-        $crate::host!($data, $plan, $compat, None, ::std::ptr::null() $(; linked = $linked)?);
+    ($data:ty, $plan:expr, $compat:expr $(; $($tail:tt)*)?) => {
+        $crate::host!($data, $plan, $compat, None, ::std::ptr::null() $(; $($tail)*)?);
     };
-    ($data:ty, $plan:expr, $compat:expr; linked = $linked:expr, rust_native = $rn:expr) => {
-        $crate::host!(@core $data, $plan, $compat, None, ::std::ptr::null(), || <$data as ::std::default::Default>::default(), None, $linked, $rn);
+    ($data:ty, $plan:expr, $compat:expr, $delivery:expr, $api:expr $(; $($tail:tt)*)?) => {
+        $crate::host!($data, $plan, $compat, $delivery, $api, || <$data as ::std::default::Default>::default() $(; $($tail)*)?);
     };
-    ($data:ty, $plan:expr, $compat:expr; rust_native = $rn:expr) => {
-        $crate::host!($data, $plan, $compat, None, ::std::ptr::null(), || <$data as ::std::default::Default>::default(), None; rust_native = $rn);
-    };
-    ($data:ty, $plan:expr, $compat:expr, $delivery:expr, $api:expr $(; linked = $linked:expr)?) => {
-        $crate::host!($data, $plan, $compat, $delivery, $api, || <$data as ::std::default::Default>::default() $(; linked = $linked)?);
-    };
-    ($data:ty, $plan:expr, $compat:expr, $delivery:expr, $api:expr, $new:expr; linked = $linked:expr) => {
-        $crate::host!(@core $data, $plan, $compat, $delivery, $api, $new, None, $linked, None);
-    };
-    ($data:ty, $plan:expr, $compat:expr, $delivery:expr, $api:expr, $new:expr; linked = $linked:expr, rust_native = $rn:expr) => {
-        $crate::host!(@core $data, $plan, $compat, $delivery, $api, $new, None, $linked, $rn);
-    };
-    ($data:ty, $plan:expr, $compat:expr, $delivery:expr, $api:expr, $new:expr; rust_native = $rn:expr) => {
-        $crate::host!($data, $plan, $compat, $delivery, $api, $new, None; rust_native = $rn);
-    };
-    ($data:ty, $plan:expr, $compat:expr, $delivery:expr, $api:expr, $new:expr) => {
-        $crate::host!($data, $plan, $compat, $delivery, $api, $new, None);
+    ($data:ty, $plan:expr, $compat:expr, $delivery:expr, $api:expr, $new:expr $(; $($tail:tt)*)?) => {
+        $crate::host!(@options ($data, $plan, $compat, $delivery, $api, $new, None, false) $(; $($tail)*)?);
     };
     // An entry that registers a content region links them (LLP 1047.001
     // D10): its set names `content_regions`, which no plan sets, so a
     // production build whose manifest's `link` forgets it fails here.
-    ($data:ty, $plan:expr, $compat:expr, $delivery:expr, $api:expr, $new:expr, $region:expr; linked = $linked:expr) => {
+    ($data:ty, $plan:expr, $compat:expr, $delivery:expr, $api:expr, $new:expr, $region:expr $(; $($tail:tt)*)?) => {
+        $crate::host!(@options ($data, $plan, $compat, $delivery, $api, $new, $region, true) $(; $($tail)*)?);
+    };
+    (@region_check true, $linked:expr) => {
         const _: () = assert!(
             $linked.has($crate::link::Capability::ContentRegions),
             "an entry that registers a content region links `content_regions`: name it in app.json's `link`"
         );
-        $crate::host!(@core $data, $plan, $compat, $delivery, $api, $new, $region, $linked, None);
     };
-    ($data:ty, $plan:expr, $compat:expr, $delivery:expr, $api:expr, $new:expr, $region:expr; linked = $linked:expr, rust_native = $rn:expr) => {
+    (@region_check false, $linked:expr) => {};
+    (@options ($data:ty, $plan:expr, $compat:expr, $delivery:expr, $api:expr, $new:expr, $region:expr, $check_region:tt); linked = $linked:expr, rust_native = $rn:expr) => {
+        $crate::host!(@region_check $check_region, $linked);
         const _: () = assert!(
-            $linked.has($crate::link::Capability::ContentRegions),
-            "an entry that registers a content region links `content_regions`: name it in app.json's `link`"
+            $linked.has($crate::link::Capability::Io),
+            "an entry with `rust_native` must link `Capability::Io`"
         );
         $crate::host!(@core $data, $plan, $compat, $delivery, $api, $new, $region, $linked, $rn);
     };
-    ($data:ty, $plan:expr, $compat:expr, $delivery:expr, $api:expr, $new:expr, $region:expr; rust_native = $rn:expr) => {
-        $crate::grouped_list_exports!(); $crate::markup_exports!(); $crate::presence_exports!();
-        $crate::svg_exports!(); $crate::content_region_exports!(); $crate::canvas_exports!();
-        $crate::frame_health_exports!();
-        $crate::host!(@core $data, $plan, $compat, $delivery, $api, $new, $region, $crate::link::ALL, $rn);
+    (@options ($data:ty, $plan:expr, $compat:expr, $delivery:expr, $api:expr, $new:expr, $region:expr, $check_region:tt); linked = $linked:expr) => {
+        $crate::host!(@region_check $check_region, $linked);
+        $crate::host!(@core $data, $plan, $compat, $delivery, $api, $new, $region, $linked, None);
     };
-    ($data:ty, $plan:expr, $compat:expr, $delivery:expr, $api:expr, $new:expr, $region:expr) => {
+    (@options ($data:ty, $plan:expr, $compat:expr, $delivery:expr, $api:expr, $new:expr, $region:expr, $check_region:tt); rust_native = $rn:expr) => {
         $crate::grouped_list_exports!();
         $crate::markup_exports!();
         $crate::presence_exports!();
@@ -64,8 +51,10 @@ macro_rules! host {
         $crate::content_region_exports!();
         $crate::canvas_exports!();
         $crate::frame_health_exports!();
-
-        $crate::host!(@core $data, $plan, $compat, $delivery, $api, $new, $region, $crate::link::ALL, None);
+        $crate::host!(@core $data, $plan, $compat, $delivery, $api, $new, $region, $crate::link::ALL, $rn);
+    };
+    (@options ($data:ty, $plan:expr, $compat:expr, $delivery:expr, $api:expr, $new:expr, $region:expr, $check_region:tt)) => {
+        $crate::host!(@options ($data, $plan, $compat, $delivery, $api, $new, $region, $check_region); rust_native = None);
     };
     (@core $data:ty, $plan:expr, $compat:expr, $delivery:expr, $api:expr, $new:expr, $region:expr, $linked:expr, $rust_native:expr) => {
         /// Link this archive's style grammars now, as a session's boot does:

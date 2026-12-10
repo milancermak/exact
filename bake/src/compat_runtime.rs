@@ -169,3 +169,32 @@ pub fn typescript_runtime_of(bundle: &[u8], grants: &str) -> u32 {
         }
     })
 }
+
+/// Record manifest-level `rustData` and (on native targets) `rustNative`
+/// declarations into compatibility inputs. Hashing only the declaration
+/// strings rotates the binary cohort when `app.json` adds or rewires
+/// `rust.native`, while keeping source/dependency edits outside the OTA
+/// compatibility closure.
+pub(super) fn apply_rust_crates(
+    inputs: &mut serde_json::Value,
+    manifest: &contract::Manifest,
+    platform: &str,
+) -> Result<(), String> {
+    if let Some(data) = manifest.rust_data()? {
+        inputs["rustData"] = serde_json::json!({
+            "crate": data.krate,
+            "type": data.ty,
+            "source": data.source,
+        });
+    }
+    if platform != "web" {
+        if let Some(native) = manifest.rust_native()? {
+            inputs["rustNative"] = serde_json::json!({
+                "crate": native.krate,
+                "type": native.ty,
+                "source": native.source,
+            });
+        }
+    }
+    Ok(())
+}

@@ -99,6 +99,7 @@ impl<D: DataSource> Bridge<D> {
         }
         self.clear_view_bindings();
         let batch = crate::host::Host::ending(self.host.replace(host), batch);
+        self.rust_native_host_replaced();
         self.rebind();
         batch
     }

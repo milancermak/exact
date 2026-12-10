@@ -568,6 +568,7 @@ export function readManifest(dir, name) {
       : /^((host\.\w+\.)?(splash\w*|windowBackground|backgroundColor|launchColor)): not a known key$/i.test(p) ? `${p.split(':')[0]}: not a known key; what shows before the first frame is background_color in every colour scheme, or color_scheme_light.background_color and color_scheme_dark.background_color in one, on every host (host.ios.launchImage and host.android.launchImage add a picture)`
       : /^host\.ios\.associatedDomains: expected array, got boolean$/.test(p) ? REMOVED_DOMAINS[parsed.host.ios.associatedDomains]
       : appleMetadataProblem(p)).filter((p) => !/^host\.web\.(head(\[|: )|csp|cspReportOnly)/.test(p)).concat(webHeadProblems(parsed), webCspProblems(parsed), vendorPlistProblems(parsed));
+  if (parsed.rust?.native !== undefined && parsed.rust?.data === undefined) problems.push('rust.native: requires rust.data in app.json');
   if (parsed.host?.android) problems.push(...androidHostProblems(parsed.host.android, dir));
   if (!problems.length) problems.push(...installProblems(parsed), ...gpuModuleProblems(parsed), ...documentTypeProblems(parsed), ...shareTargetProblems(parsed), ...protocolHandlerProblems(parsed), ...linkProblems(parsed), ...appIconProblems(parsed, dir), ...mediaArtworkProblems(parsed, dir), ...launchImageProblems(parsed, dir), ...variantProblems(parsed, dir));
   if (problems.length) throw new Error(`${path} does not conform to scripts/app.schema.json:\n  ${problems.join('\n  ')}`);
@@ -729,6 +730,7 @@ export function rustPolicy(manifest, platform, environment = 'dev') {
   const policy = manifest.rust;
   if (policy !== undefined) {
     const problems = validate(policy, schema().properties.rust, 'rust', schema());
+    if (policy?.native !== undefined && policy?.data === undefined) problems.push('rust.native: requires rust.data in app.json');
     if (problems.length) throw new Error(problems.join('\n'));
   }
   const choice = (value) => value === true ? 'auto' : value === false ? 'off' : typeof value === 'string' ? value : value?.mode;

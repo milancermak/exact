@@ -717,6 +717,21 @@ pub(crate) fn take_boot_rust_native() -> Option<crate::rust_native::Install> {
     BOOT_RUST_NATIVE.with_borrow_mut(Option::take)
 }
 
+struct BootRustNativeGuard;
+
+impl BootRustNativeGuard {
+    fn arm(install: Option<crate::rust_native::Install>) -> Self {
+        BOOT_RUST_NATIVE.with_borrow_mut(|slot| *slot = install);
+        Self
+    }
+}
+
+impl Drop for BootRustNativeGuard {
+    fn drop(&mut self) {
+        let _ = take_boot_rust_native();
+    }
+}
+
 /// Process-clock phases for the carrier's explicit startup measurement.
 #[cfg(any(windows, target_os = "macos"))]
 pub(crate) fn boot_phase(name: &'static core::ffi::CStr) {
@@ -886,7 +901,6 @@ pub(crate) fn boot_presenter_with_roster<D: DataSource + Default>(
         // adapter must never reintroduce intermediate embedded answers.
         booted.0.set_updates(updates);
         booted.0.set_hatches(hatches);
-        booted.0.set_rust_native(rust_native.clone());
         if let Some(target) = shell_target {
             booted.0.say_target(target);
         }
@@ -950,8 +964,8 @@ pub(crate) fn boot_presenter_with_roster<D: DataSource + Default>(
                 clock: clock(),
                 ..launch_facts.clone()
             };
-            BOOT_RUST_NATIVE.with_borrow_mut(|slot| *slot = rust_native.clone());
-            let out = exact_runner::time::launching_with(launch, || {
+            let _guard = BootRustNativeGuard::arm(rust_native.clone());
+            exact_runner::time::launching_with(launch, || {
                 Presenter::boot_selected(
                     #[cfg(target_os = "macos")]
                     if let Some(ready) = config.painted_boot.as_deref() {
@@ -978,9 +992,7 @@ pub(crate) fn boot_presenter_with_roster<D: DataSource + Default>(
                     painter,
                     config.services,
                 )
-            });
-            let _ = take_boot_rust_native();
-            out
+            })
         });
     match booted {
         Ok(mut value) => {
@@ -1012,8 +1024,8 @@ pub(crate) fn boot_presenter_with_roster<D: DataSource + Default>(
                 clock: clock(),
                 ..launch_facts
             };
-            BOOT_RUST_NATIVE.with_borrow_mut(|slot| *slot = rust_native.clone());
-            let out = exact_runner::time::launching_with(launch, || {
+            let _guard = BootRustNativeGuard::arm(rust_native);
+            exact_runner::time::launching_with(launch, || {
                 Presenter::boot_selected(
                     #[cfg(target_os = "macos")]
                     config
@@ -1035,14 +1047,11 @@ pub(crate) fn boot_presenter_with_roster<D: DataSource + Default>(
                     painter,
                     config.services,
                 )
-            });
-            let _ = take_boot_rust_native();
-            out.map(|v| delivered(v, updates, None))
-                .map_err(|baked_error| {
-                    format!(
-                        "fetched plan refused: {fetched_error}; baked plan refused: {baked_error}"
-                    )
-                })
+            })
+            .map(|v| delivered(v, updates, None))
+            .map_err(|baked_error| {
+                format!("fetched plan refused: {fetched_error}; baked plan refused: {baked_error}")
+            })
         }
     }
 }

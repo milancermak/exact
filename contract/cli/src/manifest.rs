@@ -685,17 +685,89 @@ fn literal_arguments(args: &str) -> bool {
     }
     items.iter().map(|item| item.trim()).all(|item| {
         matches!(item, "true" | "false")
-            || (item.len() >= 2
-                && (item.starts_with('"') && item.ends_with('"')
-                    || item.starts_with('\'') && item.ends_with('\'')))
-            || item
-                .trim_start_matches('-')
-                .starts_with(|c: char| c.is_ascii_digit())
-                && item
-                    .trim_start_matches('-')
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '+' | '-'))
+            || is_string_literal(item)
+            || is_char_literal(item)
+            || is_numeric_literal(item)
     })
+}
+
+fn is_string_literal(s: &str) -> bool {
+    let Some(inner) = s.strip_prefix('"').and_then(|s| s.strip_suffix('"')) else {
+        return false;
+    };
+    let mut escaped = false;
+    for c in inner.chars() {
+        if escaped {
+            escaped = false;
+        } else if c == '\\' {
+            escaped = true;
+        } else if c == '"' {
+            return false;
+        }
+    }
+    !escaped
+}
+
+fn is_char_literal(s: &str) -> bool {
+    let Some(inner) = s.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')) else {
+        return false;
+    };
+    let mut chars = inner.chars();
+    match (chars.next(), chars.next(), chars.next()) {
+        (Some('\\'), Some(_), None) => true,
+        (Some(c), None, None) if c != '\'' && c != '\\' => true,
+        _ => false,
+    }
+}
+
+fn is_numeric_literal(s: &str) -> bool {
+    let b = s.as_bytes();
+    let mut i = usize::from(b.first() == Some(&b'-'));
+    if !b.get(i).is_some_and(u8::is_ascii_digit) {
+        return false;
+    }
+    while b.get(i).is_some_and(|c| c.is_ascii_digit() || *c == b'_') {
+        i += 1;
+    }
+    if b.get(i) == Some(&b'.') {
+        i += 1;
+        if !b.get(i).is_some_and(u8::is_ascii_digit) {
+            return false;
+        }
+        while b.get(i).is_some_and(|c| c.is_ascii_digit() || *c == b'_') {
+            i += 1;
+        }
+    }
+    if matches!(b.get(i), Some(b'e' | b'E')) {
+        i += 1;
+        if matches!(b.get(i), Some(b'+' | b'-')) {
+            i += 1;
+        }
+        if !b.get(i).is_some_and(u8::is_ascii_digit) {
+            return false;
+        }
+        while b.get(i).is_some_and(|c| c.is_ascii_digit() || *c == b'_') {
+            i += 1;
+        }
+    }
+    let suffix = &s[i..];
+    suffix.is_empty()
+        || matches!(
+            suffix,
+            "i8" | "i16"
+                | "i32"
+                | "i64"
+                | "i128"
+                | "isize"
+                | "u8"
+                | "u16"
+                | "u32"
+                | "u64"
+                | "u128"
+                | "usize"
+                | "f32"
+                | "f64"
+        )
 }
 
 // Depth 2 is global (platform overrides and the module declaration), depth
@@ -764,6 +836,9 @@ fn validate_rust_policy(value: &serde_json::Value, depth: u8) -> Result<(), Stri
                     }
                     _ => return Err(format!("invalid rust policy key or value: {key}")),
                 }
+            }
+            if object.contains_key("native") && !object.contains_key("data") {
+                return Err("rust.native requires rust.data in app.json".into());
             }
             if let (Some(data), Some(native)) = (object.get("data"), object.get("native")) {
                 if let (Ok(d), Ok(n)) = (RustData::from_json(data), RustNative::from_json(native)) {
@@ -1271,6 +1346,67 @@ mod rust_data_tests {
         };
         let err = colliding.rust_mode("ios", true).unwrap_err();
         assert!(err.contains("separate crate"), "{err}");
+
+        // rust.native without rust.data must be rejected.
+        let orphan = Manifest {
+            json: serde_json::json!({
+                "rust": {
+                    "native": {"crate": "pins-native", "type": "pins_native::Native"}
+                }
+            }),
+            id: "test.app".into(),
+            name: "Test".into(),
+            declared: true,
+        };
+        let err = orphan.rust_mode("ios", true).unwrap_err();
+        assert!(err.contains("requires rust.data"), "{err}");
+
+        // Literal constructor argument validation must reject unescaped interior quotes and code injection.
+        for bad_source in [
+            r#"pins_native::Transport::new("x" + evil() + "y")"#,
+            r#"pins_native::Transport::new('a' + evil() + 'b')"#,
+            r#"pins_native::Transport::new(1+evil)"#,
+            r#"pins_native::Transport::new(1.foo)"#,
+            r#"pins_native::Transport::new('ab')"#,
+        ] {
+            let bad = Manifest {
+                json: serde_json::json!({
+                    "rust": {
+                        "data": {"crate": "pins-data", "type": "pins_data::Pins"},
+                        "native": {
+                            "crate": "pins-native",
+                            "type": "pins_native::Transport",
+                            "source": bad_source
+                        }
+                    }
+                }),
+                id: "test.app".into(),
+                name: "Test".into(),
+                declared: true,
+            };
+            assert!(
+                bad.rust_native().is_err(),
+                "expected bad source to fail: {bad_source}"
+            );
+        }
+
+        // Valid escaped strings, chars, booleans, and numeric literals are accepted.
+        let valid = Manifest {
+            json: serde_json::json!({
+                "rust": {
+                    "data": {"crate": "pins-data", "type": "pins_data::Pins"},
+                    "native": {
+                        "crate": "pins-native",
+                        "type": "pins_native::Transport",
+                        "source": r#"pins_native::Transport::new("a\"b\\c", '\n', true, -42_i64, 1.5e-2_f64)"#
+                    }
+                }
+            }),
+            id: "test.app".into(),
+            name: "Test".into(),
+            declared: true,
+        };
+        assert!(valid.rust_native().unwrap().is_some());
     }
 }
 

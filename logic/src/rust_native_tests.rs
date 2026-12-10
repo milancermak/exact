@@ -234,7 +234,7 @@ fn wasmi_ota_swap_round_trip_and_topic_wakeup() {
     slot1.on_changed(Some(Arc::new(move |topic| {
         t1.lock().unwrap().push(topic.to_owned());
     })));
-    session.adopt(slot1.clone(), false, None);
+    assert!(session.activate(slot1.clone(), false, None).is_empty());
 
     let mut store1 = Store::new("", []);
     let Answer::Later(req1) = compiled.answer(&mut store1, "ping", &[]).unwrap() else {
@@ -276,7 +276,7 @@ fn wasmi_ota_swap_round_trip_and_topic_wakeup() {
     slot2.on_changed(Some(Arc::new(move |topic| {
         t2.lock().unwrap().push(topic.to_owned());
     })));
-    session.adopt(slot2.clone(), false, None);
+    session.host_replaced(slot2.clone());
 
     let mut store2 = Store::new("", []);
     let Answer::Later(req2) = ota_source.answer(&mut store2, "ping", &[]).unwrap() else {

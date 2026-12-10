@@ -664,10 +664,10 @@ export async function request(op, { grantSet, loadPageNative, moduleLoader, loca
   if (keepaliveWhy) return failed(2, keepaliveWhy);
   // An upload is an http: or https: request (LLP 1016.000 D10), whatever the scheme otherwise means here.
   if (op.upload && /^[a-z][a-z0-9+.-]*:/i.test(url) && !/^https?:/i.test(url)) return failed(2, /^wss?:/i.test(url) ? 'exactUploadProgress: a WebSocket sends no body' : 'exactUploadProgress: an upload is an http: or https: request');
-  const native = url === 'exact-native:';
+  const native = url === 'exact-native:', rustNative = url === 'exact-rust:';
   const effective = scopedGrantSet(grantSet, op.scope), invalid = grantError(effective);
   const asset = !op.stream && method === 'GET' && !body && !bytes && Object.keys(headers).length === 0 && bundledAsset(url);
-  if (!native && !asset) {
+  if (!native && !rustNative && !asset) {
     try { url = globalThis.__exactRender ? new Request(url).url : new URL(url, globalThis.document?.baseURI ?? globalThis.location?.href).href; }
     catch (error) { return failed(error?.kind === 'Refused' ? 2 : 1, error); }
     if (url !== op.url) op = { ...op, url };
@@ -680,6 +680,7 @@ export async function request(op, { grantSet, loadPageNative, moduleLoader, loca
   // `exactStreamOpen` (LLP 1016.000 D12): only an HTTP(S) event or byte stream takes it.
   if (op.streamOpen && (!op.stream || op.longPoll || op.upload || socket || (/^[a-z][a-z0-9+.-]*:/i.test(url) && !/^https?:/i.test(url))))
     return failed(2, 'exactStreamOpen: only an HTTP event or byte stream takes exactStreamOpen');
+  if (rustNative) return failed(3, 'no rust.native module here takes calls');
   if (invalid) return failed(2, invalid);
   const grant = native || asset ? null : admittingGrant(effective, url, socket ? 'websocket' : 'fetch');
   const self = globalThis.__exactFetchSelf !== false && isSelfGrant(effective, grant);

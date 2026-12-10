@@ -275,6 +275,7 @@ impl<D: DataSource> Presenter<D> {
         frames.replaced();
         self.read_ranges();
         self.give_clock();
+        self.rust_native_host_replaced();
         self.modules_replaced();
         self.pictures_replaced();
         self.auth_replaced();

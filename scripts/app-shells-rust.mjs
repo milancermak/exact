@@ -67,6 +67,17 @@ export function rustNativeOf(manifest) {
   return parseRustCrate(native, 'rust.native', false);
 }
 
+/** Emit `fn exact_rust_native()` for a generated mixed-app native shell (`exact_painted`). */
+export function rustNativeFn(hostCrate, rustNative) {
+  if (!rustNative) return '';
+  return `fn exact_rust_native() -> ::std::option::Option<::${hostCrate}::rust_native::Install> {\n`
+    + `    fn __make() -> ::${rustNative.ty} { ::${rustNative.source} }\n`
+    + `    ::std::option::Option::Some(::${hostCrate}::rust_native::Install::from_fn(|ctx| {\n`
+    + `        ::${hostCrate}::rust_native::RustNative::start(__make(), ctx)\n`
+    + `    }))\n`
+    + `}\n`;
+}
+
 /** Format the refusal message for an undeclared workspace data crate beside app.json. */
 export function undeclaredDataCrate(found, consequence, crates, manifest) {
   const crate = crates[0] ?? { name: '<crate>' };

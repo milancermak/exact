@@ -1400,7 +1400,7 @@
               },
               "required": ["crate", "type"],
               "additionalProperties": false,
-              "description": "Optional host-pinned Rust native runtime crate linked into native host shells only (never compiled to wasm32, omitted on Web, and excluded from OTA compatibility IDs)."
+              "description": "Optional host-pinned Rust native runtime crate (requires `rust.data`), linked into native host shells only (never compiled to wasm32 and omitted on Web). Changing this declaration rotates the native binary cohort; editing the crate's implementation or dependencies stays outside the OTA compatibility closure."
             }
           },
           "additionalProperties": false

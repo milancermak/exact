@@ -19,7 +19,7 @@ import { directDependencies, nativePackages } from './package-libraries.mjs';
 import { MEMBER_OF, appCrates, authoredWorkspace, gpuShellsDir, notAMember, readToml, shellsDir } from './cargo-check.mjs';
 import { OFFLINE_MISSING } from './filesystem.mjs';
 import { APPLE_BUILD_SCRIPT, appleBuildScript } from './linked-plan.mjs';
-import { rustDataOf, rustNativeOf, undeclaredDataCrate } from './app-shells-rust.mjs';
+import { rustDataOf, rustNativeFn, rustNativeOf, undeclaredDataCrate } from './app-shells-rust.mjs';
 export { rustDataOf, rustNativeOf, undeclaredDataCrate };
 import { takeLock } from '../host/web/build-lock.mjs';
 
@@ -189,6 +189,9 @@ function hostConfiguration(dir, manifest, name, members, generated) {
     throw new Error(`app.json's rust.data.crate is ${data.krate}, which is not a crate beside app.json${joins}`);
   }
   const rustNative = rustNativeOf(manifest), nativeCrate = rustNative && members.find(crate => crate.name === rustNative.krate);
+  if (rustNative && !data) {
+    throw new Error('app.json rust.native requires rust.data');
+  }
   if (rustNative && !nativeCrate) {
     const joins = generated ? ` that joins the app's workspace (package.workspace = "${MEMBER_OF.host}")` : '';
     throw new Error(`app.json's rust.native.crate is ${rustNative.krate}, which is not a crate beside app.json${joins}`);
@@ -433,8 +436,8 @@ mod android {
     // The home-screen widgets' JNI, when app.json declares any (LLP 1126.003 D9).
     include!(concat!(env!("OUT_DIR"), "/widgets.rs"));
     exact_widgets!(app_data());
-
-    exact_painted::canvas_jni!(super::AppData, hatches = crate::android::exact_hatches()${updates ? ', updates = exact_painted_update::open' : ''});
+${rustNative ? `\n    ${rustNativeFn('exact_painted', rustNative).replace(/\n(?=.)/g, '\n    ')}` : ''}
+    exact_painted::canvas_jni!(super::AppData, hatches = crate::android::exact_hatches()${updates ? ', updates = exact_painted_update::open' : ''}${rustNative ? ', rust_native = crate::android::exact_rust_native()' : ''});
 }
 `,
   };
@@ -459,8 +462,8 @@ ${module(false)}include!(concat!(env!("OUT_DIR"), "/logic.rs"));
 // (exact_hatches(), from modules/windows or else modules/linux).
 include!(concat!(env!("OUT_DIR"), "/packages.rs"));
 include!(concat!(env!("OUT_DIR"), "/hatches.rs"));
-fn main() {
-    let composed = exact_painted::Composed { hatches: exact_hatches(), packages: exact_packages(), ..Default::default() };
+${rustNativeFn('exact_painted', rustNative)}fn main() {
+    let composed = exact_painted::Composed { hatches: exact_hatches(), packages: exact_packages(), ${rustNative ? 'rust_native: exact_rust_native(), ' : ''}..Default::default() };
     std::process::exit(exact_windows::run_baked::<AppData, ADMIT_AGENT>(${JSON.stringify(title)}, window(), PLAN, COMPAT, composed, SERVICES));
 }
 `,

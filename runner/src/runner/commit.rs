@@ -1422,7 +1422,8 @@ impl<D: DataSource> Runner<D> {
         // Watch a data-code module read before it leaves: binding can announce
         // while it is in flight, and a failed reply rolls back its parse's topics.
         if let Target::Resource(i) = target {
-            self.resources[i].native_caller |= requests.iter().any(|r| r.is_native());
+            self.resources[i].native_caller |=
+                requests.iter().any(|r| r.is_native() || r.is_rust_native());
             for request in requests.iter().filter(|r| r.is_native()) {
                 if let Some(topic) = self.module_topic(&request.body) {
                     if !self.resources[i].watching.contains(&topic) {

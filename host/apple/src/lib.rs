@@ -59,9 +59,7 @@ pub mod executor;
 pub use exact_runner::{frame_health, frame_health_exports};
 /// Host-pinned `rust.native` runtime traits and context (`exact_runner`).
 pub mod rust_native {
-    pub use exact_runner::{
-        rust_native as install, NativeContext, RustNative, RustNativeInstall as Install,
-    };
+    pub use exact_runner::{NativeContext, RustNative, RustNativeInstall as Install};
 }
 pub mod geometry;
 pub mod gradient;

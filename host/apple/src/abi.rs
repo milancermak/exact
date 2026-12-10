@@ -146,7 +146,7 @@ impl<D: DataSource> Bridge<D> {
             start_on_frame: false,
             app_module: crate::app_module::Later::new(),
             app_call: None,
-            rust_native: exact_runner::RustNativeSession::new(None),
+            rust_native: exact_runner::RustNativeSession::disabled(),
             binding_observer: None,
             binding_target: None,
             bound: None,
