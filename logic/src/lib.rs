@@ -1033,6 +1033,9 @@ impl<D: DataSource> exact_runner::DataSourceWrapper for Swappable<D> {
 }
 
 #[cfg(test)]
+mod rust_native_tests;
+
+#[cfg(test)]
 mod tests;
 
 #[cfg(test)]

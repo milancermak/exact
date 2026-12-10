@@ -169,6 +169,7 @@ impl BackgroundClock {
 struct Hosted {
     app: Option<NativeHandler>,
     packages: Option<NativeHandler>,
+    rust: Option<NativeHandler>,
 }
 
 /// Each module's synchronous form, by `extension.name`: the runner's answer
@@ -287,6 +288,22 @@ impl Native {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .packages = handler;
+    }
+
+    /// The host-pinned `rust.native` dispatcher, completely separate from
+    /// Swift/Kotlin `Hosted.app` and JSON `Hosted.packages`. `None` removes it.
+    pub fn host_rust(&self, handler: Option<NativeHandler>) {
+        self.0.hosted.lock().unwrap_or_else(|e| e.into_inner()).rust = handler;
+    }
+
+    /// The dedicated `rust.native` handler for `"exact-rust:"` requests, if installed.
+    pub fn rust_handler(&self) -> Option<NativeHandler> {
+        self.0
+            .hosted
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .rust
+            .clone()
     }
 
     /// The app module's synchronous call, beside [`Native::host`]; `None`

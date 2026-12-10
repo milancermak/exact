@@ -125,6 +125,7 @@ impl super::Request {
             || self.surface.is_some()
             || self.listen.is_some()
             || self.is_native()
+            || self.is_rust_native()
             || self.is_auth()
             || self.is_share_ack()
             || self.is_process();
@@ -195,6 +196,7 @@ impl super::Request {
             || self.continuation.is_some()
             || self.surface.is_some()
             || self.is_native()
+            || self.is_rust_native()
             || self.is_auth()
             || self.is_share_ack()
         {

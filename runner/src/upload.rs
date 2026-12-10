@@ -63,6 +63,7 @@ impl Request {
             return None;
         }
         let other = self.is_native()
+            || self.is_rust_native()
             || self.is_auth()
             || self.is_share_ack()
             || self.is_process()

@@ -84,6 +84,7 @@ pub use program::Program;
 pub mod host_work;
 pub mod request;
 pub mod response_body;
+pub mod rust_native;
 pub use host_work::HostWork;
 /// The data handler for a BiDi message from a named browser sandbox (LLP 1020.002 D9).
 pub const SCRIPT_MESSAGE: &str = "event:script.message";
@@ -160,6 +161,7 @@ pub use request::{
     Response, RetryReader, Retrying, SocketOp, SocketOrigin, SocketSend, SurfaceOutcome,
     SurfaceRequest, Work, BODY_TO_HELD_BYTES, BODY_WRITTEN, LONG_POLL_REPLY, MAX_BODY_FROM_PATH,
     MAX_BODY_TO_BYTES, MAX_HOST_WORK_BYTES, MAX_KEEPALIVE_BYTES, MAX_TIMEOUT_MS, NATIVE_URL,
+    RUST_NATIVE_URL,
 };
 pub use runner::{
     canvas_engine, launch_matches, press_writes_router, routing, virtual_frame, Advanced, Announce,
@@ -184,6 +186,7 @@ pub use runner::{
     Audio, CallHow, Lists, ModuleLinks, Modules, PresenceSecrets, TextAxes, Tools, WakeHow,
 };
 pub use runner::{ModuleIdentity, ModuleInstance};
+pub use rust_native::{NativeContext, RustNative, RustNativeInstall, RustNativeSession};
 pub use upload::{UPLOAD_PROGRESS, UPLOAD_SENDING};
 /// The binding core's names (LLP 1121 D12): what `contract forma gen rust`
 /// writes (`pub const SURFACE_CARD: Token<Color>`) and resolves.

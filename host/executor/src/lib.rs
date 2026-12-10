@@ -877,6 +877,7 @@ fn read(request: &Request, work: bool) -> bool {
         && safe(request)
         && request.surface.is_none()
         && !request.is_native()
+        && !request.is_rust_native()
         && !request.is_auth()
         && !request.is_share_ack()
 }
@@ -968,7 +969,9 @@ fn complete_with(
 /// A continuation a worker hands to the module's owner instead of running,
 /// and a long native call it hands to the app's native module.
 fn handoff(request: &Request) -> bool {
-    (request.continuation.is_some() && request.storage.is_none()) || request.is_native()
+    (request.continuation.is_some() && request.storage.is_none())
+        || request.is_native()
+        || request.is_rust_native()
 }
 
 /// An HTTP read with no effect to lose if it is never sent (RFC 9110 §9.2.1).
@@ -995,7 +998,8 @@ fn reservation(request: &Request) -> Result<(usize, usize, usize), String> {
         && (request.http == HttpScheduling::Ordered
             || request.storage.is_some()
             || request.continuation.is_some()
-            || request.is_native())
+            || request.is_native()
+            || request.is_rust_native())
     {
         return Err("a stream is independent HTTP (LLP 1016.000)".into());
     }
@@ -1065,6 +1069,7 @@ fn reads_within_ceiling(request: &Request) -> bool {
         && !request.stream
         && !request.is_process()
         && !request.is_native()
+        && !request.is_rust_native()
 }
 
 fn worker(

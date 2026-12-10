@@ -914,6 +914,21 @@ impl<D: DataSource> Runner<D> {
         })))
     }
 
+    /// The work behind a host-pinned `rust.native` call ([`Request::is_rust_native`]):
+    /// hand its raw binary body directly to [`Native::rust_handler`] on the host's
+    /// worker, bypassing module/presence/handle JSON interceptors.
+    pub fn rust_native_work(&mut self, request: &Request) -> Dispatch {
+        let handler = self.native_slot().rust_handler();
+        let body = request.body.clone();
+        Dispatch::Run(crate::Work::Later(Box::new(move |reply| match handler {
+            Some(handler) => handler(body, reply),
+            None => reply.send(crate::Outcome::Failed {
+                kind: crate::FailureKind::Unsupported,
+                message: "no rust.native module here takes calls".into(),
+            }),
+        })))
+    }
+
     /// Work the source held at dispatch and the last commit releases, in
     /// order, then the waits an answer's timer released (`data_timers.rs`);
     /// a host asks after every commit and advance.

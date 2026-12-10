@@ -1477,6 +1477,8 @@ mod forgotten_tests;
 #[cfg(test)]
 mod observation_tests;
 #[cfg(test)]
+mod rust_native_tests;
+#[cfg(test)]
 mod socket_tests;
 #[cfg(test)]
 mod tests;

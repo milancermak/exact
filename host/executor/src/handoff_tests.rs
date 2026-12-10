@@ -514,3 +514,70 @@ fn independent_continuations_enforce_handoff_ceiling_cap_and_forget_accounting()
         accounted(&core);
     }
 }
+
+#[test]
+fn rust_native_runs_on_lane_one_immediately_without_blocking_lane_zero_storage() {
+    for asynchronous in [false, true] {
+        let (core, woke) = core(asynchronous);
+        let (lane0_started_tx, lane0_started_rx) = channel();
+        let (lane0_release_tx, lane0_release_rx) = channel();
+        let (lane1_tx, lane1_rx) = channel();
+
+        // Park an in-flight Lane 0 operation inside Lane 0's worker and queue Request::storage behind it.
+        core.run_owned(
+            job(1, Request::continuation::<TestWork>(1)),
+            Some(OwnedWork::Now(Box::new(move || {
+                lane0_started_tx.send(()).unwrap();
+                lane0_release_rx.recv().unwrap();
+                Outcome::Storage(b"done".to_vec())
+            }))),
+        )
+        .unwrap();
+        lane0_started_rx.recv_timeout(HANG).unwrap();
+        core.run_owned(job(2, Request::storage(b"slot".to_vec())), None)
+            .unwrap();
+
+        // Dispatch Request::rust_native with arbitrary non-UTF-8 raw binary bytes.
+        let binary_in = vec![0xFF, 0x00, 0xA1, 0x80];
+        let req = Request::rust_native(binary_in.clone());
+        assert!(!req.is_ordered());
+        assert!(!req.is_held());
+        let mut out = job(3, req);
+        out.class = RequestClass::Ordered;
+        core.run_owned(
+            out,
+            Some(OwnedWork::Later(Box::new(move |reply| {
+                lane1_tx.send(reply).unwrap();
+            }))),
+        )
+        .unwrap();
+
+        // Must hand off on Lane 1 immediately even though Lane 0 and its queued Request::storage are blocked.
+        let rust_reply = lane1_rx.recv_timeout(HANG).unwrap();
+        let binary_out = vec![0x80, 0xFF, 0x00, 0xFE, 0x01];
+        rust_reply.send(Outcome::Response(exact_runner::Response {
+            status: 200,
+            headers: Vec::new(),
+            body: binary_out.clone(),
+        }));
+        let done1 = collect(&core, &woke, 1);
+        assert_eq!(done1.len(), 1);
+        assert_eq!(done1[0].0, 3);
+        match &done1[0].1 {
+            Outcome::Response(res) => {
+                assert_eq!(res.status, 200);
+                assert_eq!(res.body, binary_out);
+            }
+            other => panic!("unexpected Lane 1 outcome: {other:?}"),
+        }
+
+        // Now release Lane 0 work; ticket 1 and queued Request::storage (ticket 2) both complete in order.
+        lane0_release_tx.send(()).unwrap();
+        let done0 = collect(&core, &woke, 2);
+        assert_eq!(done0.len(), 2);
+        assert_eq!(done0[0].0, 1);
+        assert_eq!(done0[1].0, 2);
+        wait(&core, empty);
+        accounted(&core);
+    }
+}

@@ -316,6 +316,9 @@ pub const MAX_TIMEOUT_MS: u32 = 3_600_000;
 /// A host hands its body to the source's [`crate::Native`] handler (the app's
 /// native module; on the web, its page module) instead of the network.
 pub const NATIVE_URL: &str = "exact-native:";
+/// The URL of a host-pinned Rust native call (`rust.native` in `app.json`): not HTTP.
+/// A host hands its raw binary body directly to [`crate::Native::rust_handler`].
+pub const RUST_NATIVE_URL: &str = "exact-rust:";
 
 impl Request {
     /// A long native call with this JSON body (`native.later`'s request, for
@@ -409,6 +412,21 @@ impl Request {
             && self.storage.is_none()
             && self.surface.is_none()
     }
+    /// A host-pinned `rust.native` call with an arbitrary binary body, for
+    /// [`crate::Native::rust_handler`], not HTTP and not the app's JSON module.
+    pub fn rust_native(body: Vec<u8>) -> Request {
+        Request {
+            url: RUST_NATIVE_URL.into(),
+            ..Request::native(body)
+        }
+    }
+    /// A host-pinned `rust.native` call (`RUST_NATIVE_URL`), not the network.
+    pub fn is_rust_native(&self) -> bool {
+        self.url == RUST_NATIVE_URL
+            && self.continuation.is_none()
+            && self.storage.is_none()
+            && self.surface.is_none()
+    }
     /// Native ordered lane is mandatory for storage and default continuations,
     /// even when an invalid HTTP annotation will cause their admission to refuse.
     /// An independent handoff continuation (`Request::independent`) leaves lane 0.
@@ -433,6 +451,7 @@ impl Request {
             && self.long_poll.is_none()
             && !self.upload_progress
             && !self.is_native()
+            && !self.is_rust_native()
             && !self.is_auth()
             && !self.is_share_ack()
             && self.body_from.is_none()
@@ -452,6 +471,7 @@ impl Request {
             && self.long_poll.is_none()
             && !self.upload_progress
             && !self.is_native()
+            && !self.is_rust_native()
             && !self.is_auth()
             && !self.is_share_ack()
             && self.body_from.is_none()
@@ -654,7 +674,8 @@ impl Request {
     /// with good terms. Every host and seam checks it before anything is sent.
     pub fn long_poll_refusal(&self) -> Option<&'static str> {
         let poll = self.long_poll.as_deref()?;
-        let other = self.is_native() || self.is_auth() || self.is_share_ack();
+        let other =
+            self.is_native() || self.is_rust_native() || self.is_auth() || self.is_share_ack();
         if other || self.surface.is_some() || self.storage.is_some() || self.continuation.is_some()
         {
             return Some("exactLongPoll: a long poll is an HTTP request's, not other host work's");
@@ -748,6 +769,7 @@ impl Request {
             && self.storage.is_none()
             && self.surface.is_none()
             && !self.is_native()
+            && !self.is_rust_native()
             && !self.is_auth()
             && !self.is_share_ack()
     }
@@ -787,6 +809,7 @@ impl Request {
             || self.continuation.is_some()
             || self.surface.is_some()
             || self.is_native()
+            || self.is_rust_native()
             || self.is_auth()
             || self.is_share_ack()
         {
@@ -824,6 +847,7 @@ impl Request {
             || self.continuation.is_some()
             || self.surface.is_some()
             || self.is_native()
+            || self.is_rust_native()
             || self.is_auth()
             || self.is_share_ack()
         {

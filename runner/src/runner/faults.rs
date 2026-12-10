@@ -1267,6 +1267,7 @@ impl<D: DataSource> Runner<D> {
     pub fn fault_dispatch(&mut self, r: &RequestOut) -> Option<Dispatch> {
         let request = &r.request;
         if request.is_native()
+            || request.is_rust_native()
             || request.is_auth()
             || request.is_share_ack()
             || request.surface.is_some()

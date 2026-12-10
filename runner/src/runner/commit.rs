@@ -1299,8 +1299,10 @@ impl<D: DataSource> Runner<D> {
         self.log(super::lines::enqueued(ticket, &name, &request));
         let refusal = self.ask_refusal(target, &args, &request);
         self.note_asked(target, ticket);
-        self.note_handles(ticket, &source, &request.body);
-        self.note_send(ticket, &request.body);
+        if !request.is_rust_native() {
+            self.note_handles(ticket, &source, &request.body);
+            self.note_send(ticket, &request.body);
+        }
         self.presence_noted(ticket, &request);
         let module = request
             .module
