@@ -1449,3 +1449,23 @@ engineTest.chromium('a page Blob body goes from a module realm as its bytes, kee
     rmSync(chosen, { recursive: true, force: true });
   }
 }, 30000);
+
+test('exact-rust: fails with Unsupported (kind 3) on web hosts and refuses HTTP-only timeout/keepalive terms', async () => {
+  const { timeoutRefusal, keepaliveRefusal } = await import('./grant-admission.js');
+  assert.equal(timeoutRefusal({ url: 'exact-rust:', timeoutMs: 100 }), 'only HTTP takes a timeout');
+  assert.equal(keepaliveRefusal({ url: 'exact-rust:', keepalive: true }), 'keepalive: only HTTP takes keepalive');
+
+  const grantSet = normalized('');
+  const out = await request(
+    { method: 'POST', url: 'exact-rust:', headers: [], body: btoa('hi'), nativeHttp: 'independent', maxResponseBytes: 1024 },
+    { grantSet, controllers: new Set(), controller: new AbortController() },
+  );
+  assert.equal(out.kind, 3);
+  assert.match(new TextDecoder().decode(out.body), /rust\.native/);
+
+  const { createRequestExecutor } = await import('../web-js/admission.js');
+  const run = createRequestExecutor('test.webjs.rustnative', '');
+  const jsOut = await run({ method: 'POST', url: 'exact-rust:', headers: [], raw: new Uint8Array([0xff, 0x00, 0xa1]) });
+  assert.equal(jsOut.failed, 3);
+  assert.match(jsOut.message, /rust\.native/);
+});

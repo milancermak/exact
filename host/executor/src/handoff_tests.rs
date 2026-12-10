@@ -581,3 +581,86 @@ fn rust_native_runs_on_lane_one_immediately_without_blocking_lane_zero_storage()
         accounted(&core);
     }
 }
+
+#[test]
+fn rust_native_enforces_independent_http_response_limit_and_releases_budget_on_forget() {
+    for asynchronous in [false, true] {
+        let (core, woke) = core(asynchronous);
+
+        // 1. Response within the reserved Lane 1 retention ceiling succeeds; 1 byte past it is refused.
+        let mut limits = Vec::new();
+        for (ticket, max_response_bytes, overflow) in [(1, 64 << 10, false), (2, 64 << 10, true)] {
+            let (tx, rx) = channel();
+            let req = Request::rust_native(vec![0xFF, 0x00]).independent_http(max_response_bytes);
+            core.run_owned(
+                job(ticket, req),
+                Some(OwnedWork::Later(Box::new(move |reply| {
+                    tx.send(reply).unwrap();
+                }))),
+            )
+            .unwrap();
+            let reply = rx.recv_timeout(HANG).unwrap();
+            let (charge, limit) = {
+                let state = core.shared.state.lock().unwrap();
+                let run = state.running.iter().find(|r| r.ticket == ticket).unwrap();
+                (run.charge, run.limit)
+            };
+            assert_eq!(charge, limit);
+            limits.push(limit);
+            accounted(&core);
+            let capacity = limit - std::mem::size_of::<Completed>();
+            reply.send(Outcome::Response(exact_runner::Response {
+                status: 200,
+                headers: Vec::new(),
+                body: Vec::with_capacity(capacity + usize::from(overflow)),
+            }));
+            wait(&core, |s| s.running.is_empty());
+            accounted(&core);
+            let done = collect(&core, &woke, 1).pop().unwrap();
+            assert_eq!(done.0, ticket);
+            if !overflow {
+                assert!(matches!(done.1, Outcome::Response(_)), "{:?}", done.1);
+            } else {
+                assert!(
+                    matches!(
+                        done.1,
+                        Outcome::Failed {
+                            kind: exact_runner::FailureKind::Refused,
+                            ..
+                        }
+                    ),
+                    "expected refused oversized response, got {:?}",
+                    done.1
+                );
+            }
+            wait(&core, empty);
+            accounted(&core);
+        }
+
+        // 2. Forgetting an in-flight Request::rust_native releases Lane 1 byte accounting cleanly,
+        // and the default 1 MiB ceiling reserves more than the 64 KiB override above.
+        let (tx, rx) = channel();
+        let req = Request::rust_native(vec![0xCA, 0xFE]);
+        core.run_owned(
+            job(3, req),
+            Some(OwnedWork::Later(Box::new(move |reply| {
+                tx.send(reply).unwrap();
+            }))),
+        )
+        .unwrap();
+        let reply = rx.recv_timeout(HANG).unwrap();
+        let default_limit = {
+            let state = core.shared.state.lock().unwrap();
+            state.running.iter().find(|r| r.ticket == 3).unwrap().limit
+        };
+        assert!(
+            default_limit > limits[0],
+            "{default_limit} <= {}",
+            limits[0]
+        );
+        core.forget(|ticket| ticket != 3);
+        drop(reply);
+        wait(&core, empty);
+        accounted(&core);
+    }
+}

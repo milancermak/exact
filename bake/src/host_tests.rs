@@ -811,9 +811,97 @@ fn host_emits_rust_native_wiring_only_on_native_targets() {
             assert!(out.contains("::app_native::Native"), "{platform}: {out}");
             match platform {
                 "ios" | "macos" => assert!(out.contains("rust_native = exact_rust_native()"), "{platform}: {out}"),
-                "android" => assert!(out.contains("canvas_jni!(crate::AppData, hatches = crate::exact_hatches(), updates = exact_painted_update::open, rust_native = exact_rust_native())"), "{out}"),
+                "android" => assert!(out.contains("canvas_jni!(crate::AppData, hatches = crate::exact_hatches(), updates = exact_painted_update::open, rust_native = crate::exact_rust_native())"), "{out}"),
                 _ => assert!(out.contains("rust_native: exact_rust_native()"), "{platform}: {out}"),
             }
         }
     }
+}
+
+#[test]
+fn production_apple_links_io_for_rust_native_without_http_grants() {
+    let dir = std::env::temp_dir().join(format!("exact-bake-rn-io-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("app.contract"),
+        "component App\n  view\n    text \"hi\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("app.json"),
+        r#"{"app":{"id":"com.exact.rn.io","name":"RnIo"},"deploy":{"store":{"ios":"0","macos":"0"}},"rust":{"mode":"wasm","data":{"crate":"app-data","type":"app_data::App"},"native":{"crate":"app-native","type":"app_native::Native"}}}"#,
+    )
+    .unwrap();
+    let plan = contract::compile("component App\n  view\n    text \"hi\"\n").unwrap();
+    let manifest = contract::Manifest::read(&dir).unwrap();
+    for (platform, target) in [
+        ("ios", "aarch64-apple-ios"),
+        ("macos", "aarch64-apple-darwin"),
+    ] {
+        let compat =
+            crate::compatibility_id(&dir, platform, target, &manifest, Some(""), false).unwrap();
+        assert!(
+            compat.inputs.get("rustNative").is_some(),
+            "{platform}: rustNative must be recorded in compat inputs"
+        );
+        let required = crate::link::apple_requirement(
+            &dir,
+            &plan,
+            std::iter::empty(),
+            &compat.inputs,
+            &manifest,
+            false,
+        )
+        .unwrap()
+        .expect("apple requirement");
+        let names: Vec<&str> = required
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|v| v.as_str())
+            .collect();
+        assert!(
+            names.contains(&"io"),
+            "{platform}: production Apple requirement must include io for rust.native: {names:?}"
+        );
+        let uses = crate::link::composed(
+            &dir,
+            &plan,
+            std::iter::empty(),
+            &compat.inputs,
+            &manifest,
+            false,
+        )
+        .unwrap();
+        assert!(
+            uses.has(exact_runner::Capability::Io),
+            "{platform}: composed Apple link set must include Capability::Io"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn android_canvas_jni_scope_resolves_crate_qualified_exact_rust_native() {
+    // Mirrors host/painted/src/canvas/jni.rs `mod exact_canvas_jni { fn rust_native() { $rust_native } }`
+    // which does NOT import `super::*` and therefore requires `crate::...` qualification.
+    macro_rules! check_jni_scope {
+        ($rust_native:expr) => {{
+            mod exact_canvas_jni {
+                pub(super) fn rust_native() -> Option<u8> {
+                    $rust_native
+                }
+            }
+            exact_canvas_jni::rust_native()
+        }};
+    }
+    assert_eq!(
+        check_jni_scope!(crate::host::tests::android_scope_fixture()),
+        Some(7)
+    );
+}
+
+pub(crate) fn android_scope_fixture() -> Option<u8> {
+    Some(7)
 }

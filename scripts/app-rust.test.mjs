@@ -11,7 +11,7 @@ import { authoredWorkspace } from './cargo-check.mjs';
 import { buildModule } from '../host/web-js/module.mjs';
 import { hostTriple } from './tools.mjs';
 import { refreshCargoRustBindings } from './cargo-dep-info.mjs';
-import { resolveApp } from './app.mjs';
+import { readManifest, resolveApp, rustPolicy } from './app.mjs';
 import { linkCheckout } from './paths.mjs';
 import { linkable } from './linked-plan.mjs';
 import { webSourceRoots } from '../host/web/build.mjs';
@@ -755,6 +755,174 @@ impl RustNative for Runtime {
     assert.equal(smoke.status, 0, smoke.stderr || smoke.error?.message);
     const state = JSON.parse(smoke.stdout.trimEnd().split('\n').at(-1));
     assert.equal(state.resources.ping, 4, `expected settled raw binary length 4, got ${JSON.stringify(state.resources)}`);
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}, 600_000);
+
+test('rust.native without rust.data is rejected by readManifest, rustPolicy, and ensureShells', () => {
+  const scratch = realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-rust-native-orphan-')));
+  const dir = resolve(scratch, 'orphan');
+  try {
+    createApp(dir);
+    const manifest = JSON.parse(readFileSync(resolve(dir, 'app.json'), 'utf8'));
+    manifest.rust = { native: { crate: 'orphan-native', type: 'orphan_native::Runtime' } };
+    writeFileSync(resolve(dir, 'app.json'), JSON.stringify(manifest, null, 2));
+    assert.throws(() => readManifest(dir, 'orphan'), /requires rust\.data/);
+    assert.throws(() => rustPolicy(manifest, 'macos', 'dev'), /requires rust\.data/);
+    assert.throws(() => ensureShells(dir), /requires rust\.data/);
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
+test('mixed app.ts + rust.data + rust.native wires all native shells and compiles cleanly', () => {
+  const root = resolve(import.meta.dir, '..');
+  const scratch = realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-rust-native-mixed-')));
+  const dir = resolve(scratch, 'mixnat');
+  try {
+    createApp(dir);
+    writeFileSync(
+      resolve(dir, 'app.contract'),
+      `component App
+  resource greeting = hello() as shape string
+  resource ping = ping() as shape number
+  view
+    text greeting
+`,
+    );
+    writeFileSync(
+      resolve(dir, 'app.ts'),
+      `export const grants = "";
+export const answer = (source: string) => {
+  if (source === "hello") return "hi";
+  throw new Error("unused");
+};
+`,
+    );
+    mkdirSync(resolve(dir, 'data/src'), { recursive: true });
+    writeFileSync(
+      resolve(dir, 'data/Cargo.toml'),
+      `[package]
+name = "mixnat-data"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+workspace = "../.exact/shells"
+
+[lib]
+name = "mixnat_data"
+crate-type = ["rlib"]
+
+[dependencies]
+exact-runner.workspace = true
+`,
+    );
+    writeFileSync(
+      resolve(dir, 'data/src/lib.rs'),
+      `use exact_runner::{Answer, DataError, DataSource, Outcome, Request, Store, Value};
+
+pub const RUST_SOURCES: &[&str] = &["ping"];
+
+#[derive(Default)]
+pub struct MixData;
+
+impl DataSource for MixData {
+    fn query(&mut self, name: &str, _: &[Value]) -> Result<Value, DataError> {
+        Err(DataError::UnknownSource(name.into()))
+    }
+    fn answer(&mut self, _: &mut Store, source: &str, _: &[Value]) -> Result<Answer, DataError> {
+        match source {
+            "ping" => Ok(Answer::Later(Request::rust_native(vec![0xFF, 0x00, 0xA1]))),
+            _ => Err(DataError::UnknownSource(source.into())),
+        }
+    }
+    fn parse(&mut self, _: &mut Store, source: &str, _: &[Value], outcome: Outcome) -> Result<Answer, DataError> {
+        match (source, outcome) {
+            ("ping", Outcome::Response(res)) => Ok(Answer::Now(Value::Number(res.body.len() as f64))),
+            (_, other) => Err(DataError::Unavailable(format!("{other:?}"))),
+        }
+    }
+}
+`,
+    );
+    mkdirSync(resolve(dir, 'native/src'), { recursive: true });
+    writeFileSync(
+      resolve(dir, 'native/Cargo.toml'),
+      `[package]
+name = "mixnat-native"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+workspace = "../.exact/shells"
+
+[lib]
+name = "mixnat_native"
+crate-type = ["rlib"]
+
+[dependencies]
+exact-runner.workspace = true
+`,
+    );
+    writeFileSync(
+      resolve(dir, 'native/src/lib.rs'),
+      `#[cfg(target_arch = "wasm32")]
+compile_error!("host-pinned rust.native must never compile for wasm32");
+
+use exact_runner::{NativeContext, NativeHandler, Outcome, Response, RustNative};
+use std::sync::Arc;
+
+#[derive(Default)]
+pub struct MixNative;
+
+impl RustNative for MixNative {
+    fn start(self, _ctx: NativeContext) -> NativeHandler {
+        Arc::new(|mut body, reply| {
+            body.push(0x01);
+            reply.send(Outcome::Response(Response { status: 200, headers: Vec::new(), body }));
+        })
+    }
+}
+`,
+    );
+    const manifest = JSON.parse(readFileSync(resolve(dir, 'app.json'), 'utf8'));
+    manifest.host = { ios: {}, macos: {}, linux: {}, windows: {}, android: {} };
+    manifest.deploy = { store: { ios: '0', macos: '0', linux: '0', windows: '0', android: '0', web: '0' } };
+    manifest.rust = {
+      mode: 'off',
+      data: { crate: 'mixnat-data', type: 'mixnat_data::MixData' },
+      native: { crate: 'mixnat-native', type: 'mixnat_native::MixNative' },
+    };
+    writeFileSync(resolve(dir, 'app.json'), JSON.stringify(manifest, null, 2));
+
+    const { workspace } = ensureShells(dir);
+    const androidLib = readFileSync(resolve(workspace, 'android/src/lib.rs'), 'utf8');
+    assert.ok(androidLib.includes('fn exact_rust_native()'), androidLib);
+    assert.ok(androidLib.includes('rust_native = crate::android::exact_rust_native()'), androidLib);
+    const windowsMain = readFileSync(resolve(workspace, 'windows/src/main.rs'), 'utf8');
+    assert.ok(windowsMain.includes('fn exact_rust_native()'), windowsMain);
+    assert.ok(windowsMain.includes('rust_native: exact_rust_native()'), windowsMain);
+    const webToml = Bun.TOML.parse(readFileSync(resolve(workspace, 'web/Cargo.toml'), 'utf8'));
+    assert.equal(webToml.dependencies?.['mixnat-native'], undefined);
+
+    const env = { ...process.env, CARGO_TARGET_DIR: resolve(root, 'target'), CARGO_INCREMENTAL: '0', HERMES_LEAN_SYS_OFFLINE: '1' };
+    const linuxCheck = spawnSync(
+      'cargo',
+      ['check', '--offline', '--locked', '-p', 'mixnat-linux'],
+      { cwd: workspace, env, encoding: 'utf8', timeout: 300_000 },
+    );
+    assert.equal(linuxCheck.status, 0, linuxCheck.stderr || linuxCheck.error?.message);
+
+    if (process.platform === 'darwin') {
+      const appleCheck = spawnSync(
+        'cargo',
+        ['check', '--offline', '--locked', '-p', 'mixnat-apple'],
+        { cwd: workspace, env, encoding: 'utf8', timeout: 300_000 },
+      );
+      assert.equal(appleCheck.status, 0, appleCheck.stderr || appleCheck.error?.message);
+    }
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }

@@ -29,6 +29,8 @@ struct Source {
     /// Each ask calls native code: `native.call` when it answers now, a
     /// request to `exact-native:` when later.
     native: bool,
+    /// Each ask emits a host-pinned `Request::rust_native` binary call.
+    rust_native: bool,
 }
 
 impl Default for Source {
@@ -43,6 +45,7 @@ impl Default for Source {
             parses: Vec::new(),
             private: None,
             native: false,
+            rust_native: false,
         }
     }
 }
@@ -70,7 +73,9 @@ impl DataSource for Source {
         if self.native && !self.later {
             store.observe_native_call();
         }
-        Ok(if self.native && self.later {
+        Ok(if self.rust_native {
+            Answer::Later(Request::rust_native(vec![0xFF, 0x00, 0xA1]))
+        } else if self.native && self.later {
             Answer::Later(Request::native(b"{}".to_vec()))
         } else if self.later {
             let suffix = if self.same_request {

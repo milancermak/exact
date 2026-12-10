@@ -332,13 +332,33 @@ fn rust_native_and_its_dependencies_stay_outside_ota_compat_closure() {
         let before_inputs = inputs(&dir);
         assert_eq!(before_inputs["rustMode"], mode);
         assert!(before_inputs.get("rustData").is_some());
-        assert!(before_inputs.get("rustNative").is_none());
+        assert_eq!(
+            before_inputs.get("rustNative"),
+            Some(&serde_json::json!({
+                "crate": "app-native",
+                "type": "app_native::Runtime",
+                "source": "app_native::Runtime::default()",
+            }))
+        );
         if expect_data_crate {
             assert!(before_inputs["dataCrate"].is_object());
             assert!(before_inputs["dataCrate"].get("crates").is_none());
         } else {
             assert!(before_inputs["dataCrate"].is_null());
         }
+
+        // Web omits rustNative from compat inputs.
+        let web_manifest = contract::Manifest::read(&dir).unwrap();
+        let web_compat = crate::compatibility_id(
+            &dir,
+            "web",
+            "wasm32-unknown-unknown",
+            &web_manifest,
+            Some(""),
+            false,
+        )
+        .unwrap();
+        assert!(web_compat.inputs.get("rustNative").is_none());
 
         // Verify path_crates_in on data/ never discovers app-native or native-transport.
         let found =
@@ -359,6 +379,47 @@ fn rust_native_and_its_dependencies_stay_outside_ota_compat_closure() {
             before,
             id(&dir, "ios"),
             "mode={mode}: editing rust.native or its deps must not rotate compat id"
+        );
+
+        // Receipt graph requires rustNative on native so an older cohort without it cannot take a bundle.
+        let plan_bytes = contract::compile("component App\n  view\n    text \"hi\"\n")
+            .unwrap()
+            .encode();
+        let graph =
+            crate::receipt::plan_graph(&plan_bytes, &before_inputs, "aarch64-apple-ios", &dir)
+                .unwrap();
+        assert_eq!(
+            graph["artifacts"][0]["requires"]["rustNative"],
+            before_inputs["rustNative"]
+        );
+
+        // Removing or changing rust.native in app.json DOES rotate the native binary cohort
+        // while leaving the Web compat id unchanged.
+        std::fs::write(
+            dir.join("app.json"),
+            format!(
+                "{{\"name\":\"Test\",\"app\":{{\"id\":\"com.exact.rn.compat\",\"name\":\"Rn\"}},\"rust\":{{\"mode\":\"{mode}\",\"module\":{{\"package\":\"app-data\"}},\"data\":{{\"crate\":\"app-data\",\"type\":\"app_data::App\"}}}}}}"
+            ),
+        )
+        .unwrap();
+        assert_ne!(
+            before,
+            id(&dir, "ios"),
+            "mode={mode}: removing rust.native must rotate native compat id"
+        );
+        let web_after_manifest = contract::Manifest::read(&dir).unwrap();
+        let web_after = crate::compatibility_id(
+            &dir,
+            "web",
+            "wasm32-unknown-unknown",
+            &web_after_manifest,
+            Some(""),
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            web_compat.id, web_after.id,
+            "mode={mode}: web compat id must ignore rust.native"
         );
     }
 

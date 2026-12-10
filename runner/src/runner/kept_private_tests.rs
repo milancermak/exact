@@ -146,6 +146,35 @@ fn a_marked_resource_whose_ask_called_native_code_keeps_nothing_and_says_so_once
     }
 }
 
+#[test]
+fn a_marked_resource_whose_ask_called_rust_native_keeps_nothing_and_says_so_once() {
+    for line in LINES {
+        let source = Source {
+            rust_native: true,
+            ..private(line)
+        };
+        let mut r = boot(marked(), source, marked_entry(&[Value::str("A")], "kept"));
+        shows(&r, "kept");
+        r.data.ready = true;
+        assert!(r.data_ready().unwrap().is_some());
+        let req = r.take_requests().remove(0);
+        assert!(req.request.is_rust_native());
+        r.fulfill(req.ticket, Outcome::Storage(vec![])).unwrap();
+        shows(&r, "fresh");
+        assert_eq!(r.store.kept(&kept::kept_name("answer")), None, "{line}");
+        assert_eq!(removed(&r), [kept::kept_name("answer")], "{line}");
+        assert_eq!(not_kept(&r), 1, "{line}");
+        r.data.value = Value::str("again");
+        r.act("refresh", vec![]).unwrap();
+        let req = r.take_requests().remove(0);
+        assert!(req.request.is_rust_native());
+        r.fulfill(req.ticket, Outcome::Storage(vec![])).unwrap();
+        shows(&r, "again");
+        assert_eq!(r.store.kept(&kept::kept_name("answer")), None, "{line}");
+        assert_eq!(not_kept(&r), 1, "{line}: once");
+    }
+}
+
 /// Without such a grant the mark changes nothing: an entry kept before it
 /// seeds, and an answer native code gave is kept.
 #[test]
