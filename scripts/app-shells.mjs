@@ -19,6 +19,8 @@ import { directDependencies, nativePackages } from './package-libraries.mjs';
 import { MEMBER_OF, appCrates, authoredWorkspace, gpuShellsDir, notAMember, readToml, shellsDir } from './cargo-check.mjs';
 import { OFFLINE_MISSING } from './filesystem.mjs';
 import { APPLE_BUILD_SCRIPT, appleBuildScript } from './linked-plan.mjs';
+import { rustDataOf, rustNativeOf, undeclaredDataCrate } from './app-shells-rust.mjs';
+export { rustDataOf, rustNativeOf, undeclaredDataCrate };
 import { takeLock } from '../host/web/build-lock.mjs';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
@@ -122,70 +124,15 @@ export function shellCrates(manifest) {
   return ['web', ...new Set(Object.keys(manifest.host ?? {}).filter(p => p in PLATFORMS).flatMap(p => p === 'android' ? ['linux', 'android'] : [PLATFORMS[p]]))];
 }
 
-/** A constructor's literal arguments, as the web build copies them into a module of its own. */
-const LITERAL = /^(?:-?\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d[\d_]*)?(?:[iuf](?:8|16|32|64|128|size))?|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])'|true|false)$/;
-const literalArguments = text => {
-  const items = [];
-  let start = 0, quote = null;
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i];
-    if (quote) { if (c === '\\') i++; else if (c === quote) quote = null; }
-    else if (c === '"' || c === "'") quote = c;
-    else if (c === ',') { items.push(text.slice(start, i)); start = i + 1; }
-  }
-  if (quote) return false;
-  items.push(text.slice(start));
-  return (items.length === 1 && !items[0].trim()) || items.every(item => LITERAL.test(item.trim()));
-};
-
-/** app.json's `rust.data` (LLP 1153.003 D2) as `{ krate, ty, lib, source }`, its constructor `<type>::default()` when
- * it names none; null when it names no data crate. Its grammar is the one contract's manifest reader checks
- * (`RustData`): the type itself, its `default()`, or its `new(…)` with literal arguments. */
-export function rustDataOf(manifest) {
-  const data = manifest.rust?.data;
-  if (data === undefined) return null;
-  const at = 'app.json rust.data';
-  if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error(`${at} is an object: { "crate": "<name>-data", "type": "<name>_data::<Type>" }`);
-  const extra = Object.keys(data).find(key => !['crate', 'type', 'source', 'packages'].includes(key));
-  if (extra) throw new Error(`${at} takes crate, type, source and packages, not ${extra}`);
-  if (typeof data.crate !== 'string' || !/^[A-Za-z0-9_-]+$/.test(data.crate)) throw new Error(`${at}.crate is the data crate's Cargo package name`);
-  if (typeof data.type !== 'string' || !/^[A-Za-z_]\w*(?:::[A-Za-z_]\w*)+$/.test(data.type)) throw new Error(`${at}.type is a path from the data crate's library, as \`pinapp_data::Pins\``);
-  const ty = data.type, source = data.source ?? `${ty}::default()`;
-  const rest = typeof source === 'string' && source.startsWith(ty) ? source.slice(ty.length) : null;
-  const constructs = rest === '' || rest === '::default()' || (rest?.startsWith('::new(') && rest.endsWith(')') && literalArguments(rest.slice(6, -1)));
-  if (!constructs) throw new Error(`${at}.source is \`${ty}\`, \`${ty}::default()\` or \`${ty}::new(…)\` with literal arguments, not ${JSON.stringify(source)}; a source built from anything else is a module of its own (rust.module.package)`);
-  const packages = data.packages ?? [];
-  if (!Array.isArray(packages) || packages.some(p => typeof p !== 'string' || !/^(@[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+|[A-Za-z0-9_-][A-Za-z0-9._-]*)$/.test(p) || p.split('/').some(s => s === '.' || s === '..' || s === '@.' || s === '@..'))) {
-    throw new Error(`${at}.packages must be an array of package names, as ["@exact/clipboard"]`);
-  }
-  return { krate: data.crate, ty, lib: ty.split('::')[0], source, ...(data.packages !== undefined ? { packages } : {}) };
-}
-
-/** The refusal of an app with a Rust data crate that app.json's `rust.data` does not name (LLP 1153.003 D2). `found`
- * says how the build knows the app has one; `crates` are the crates that may be it, each `{ name, manifest }`. The
- * line to add names the first, or `<crate>` when there is none yet, and keeps the manifest's other `rust` fields (its
- * string form is the mode). */
-export function undeclaredDataCrate(found, consequence, crates, manifest) {
-  const crate = crates[0] ?? { name: '<crate>' };
-  const lib = (() => { try { return Bun.TOML.parse(readFileSync(crate.manifest, 'utf8')).lib?.name; } catch { return undefined; } })() ?? (crates.length ? crate.name.replaceAll('-', '_') : '<library>');
-  const mode = typeof manifest.rust === 'string' ? manifest.rust : manifest.rust?.mode;
-  const among = crates.length > 1 ? ` (the data crate: one of ${crates.map(c => c.name).join(', ')})` : '';
-  return `${found}, and app.json names no rust.data: ${consequence}. Name the data crate and the source it answers with in app.json${among}, as apps/forma-host/app.json does:\n`
-    + `  "rust": { ${mode ? `"mode": ${JSON.stringify(mode)}, ` : ''}"data": { "crate": "${crate.name}", "type": "${lib}::<Type>", "source": "${lib}::<Type>::new(…)" } }\n`
-    + `"source" is the type itself, its ::default() (when "source" is left out) or its ::new(…) with literal arguments; a source `
-    + `built from anything else is a module of its own, named in rust.module.package (LLP 1153.003 D2).`;
-}
-
 const cargoLints = kind => ({
   web: '\n[lints.cargo]\n# The entry the bake generates names exact-logic only with Rust updates on or a preload.\nunused_dependencies = "allow"\n',
   apple: '\n[lints.cargo]\n# The generated entry links exact-apple-update when the app has an update store.\nunused_dependencies = "allow"\n',
   linux: '\n[lints.cargo]\n# The generated entry links exact-linux-update when the app has an update store.\nunused_dependencies = "allow"\n',
 }[kind] ?? '');
 
-/** A Rust-data app's host crate (LLP 1153.003 D2): the data crate the manifest names, linked, and the shared bake
- * (`exact_bake::host::app`) as its build script's one line; no exact-js, so no Hermes. `data.dependency` is the data
- * crate's dependency from the crate's directory; `updates` links the Android library's update store, as for app.ts. */
-function rustCrateFiles(kind, { name, title, dep, app, data, updates = false }) {
+const nativeDeps = (kind, rustNative) => kind !== 'web' && rustNative ? [`${rustNative.krate} = ${rustNative.dependency}`] : [];
+
+function rustCrateFiles(kind, { name, title, dep, app, data, rustNative = null, updates = false }) {
   const gated = ['apple', 'linux', 'android'].includes(kind);
   const gateExtern = gated ? 'extern crate exact_update_trust_gate as _;\n\n' : '';
   const target = { web: `[lib]\ncrate-type = ["cdylib", "rlib"]`, apple: '[lib]\ncrate-type = ["rlib"]', android: '[lib]\ncrate-type = ["cdylib"]\ntest = false\nbench = false' }[kind]
@@ -195,8 +142,9 @@ function rustCrateFiles(kind, { name, title, dep, app, data, updates = false }) 
   const sdk = { web: ['logic', 'host/web', 'host/web-capabilities'], apple: ['vendor/ibex/crates/ibex2-sqlite', 'logic', 'host/apple', 'host/apple-update'],
     linux: ['vendor/ibex/crates/ibex2-sqlite', 'logic', 'host/linux', 'host/painted'], android: ['vendor/ibex/crates/ibex2-sqlite', 'logic', 'host/painted', ...updates ? ['host/painted-update'] : []],
     windows: ['vendor/ibex/crates/ibex2-sqlite', 'logic', 'host/windows', 'host/painted'] }[kind];
+
   const crateOf = path => ({ 'vendor/ibex/crates/ibex2-sqlite': 'ibex2-sqlite', logic: 'exact-logic', 'host/web-capabilities': 'exact-web-capabilities', 'host/apple-update': 'exact-apple-update' })[path] ?? `exact-${path.split('/').pop()}`;
-  const dependencies = [...sdk.map(path => `${crateOf(path)} = ${dep(path)}`), `exact-data-host = ${dep('data/host')}`, `${data.krate} = ${data.dependency}`].join('\n');
+  const dependencies = [...sdk.map(path => `${crateOf(path)} = ${dep(path)}`), `exact-data-host = ${dep('data/host')}`, `${data.krate} = ${data.dependency}`, ...nativeDeps(kind, rustNative)].join('\n');
   const on = { web: 'the web', apple: 'Apple platforms', linux: 'Linux', android: 'Android', windows: 'Windows' }[kind];
   return {
     'Cargo.toml': `[package]
@@ -240,9 +188,17 @@ function hostConfiguration(dir, manifest, name, members, generated) {
     const joins = generated ? ` that joins the app's workspace (package.workspace = "${MEMBER_OF.host}")` : '';
     throw new Error(`app.json's rust.data.crate is ${data.krate}, which is not a crate beside app.json${joins}`);
   }
+  const rustNative = rustNativeOf(manifest), nativeCrate = rustNative && members.find(crate => crate.name === rustNative.krate);
+  if (rustNative && !nativeCrate) {
+    const joins = generated ? ` that joins the app's workspace (package.workspace = "${MEMBER_OF.host}")` : '';
+    throw new Error(`app.json's rust.native.crate is ${rustNative.krate}, which is not a crate beside app.json${joins}`);
+  }
+  if (data && rustNative && data.krate === rustNative.krate) {
+    throw new Error(`app.json's rust.native.crate (${rustNative.krate}) must be a separate crate from rust.data.crate`);
+  }
   return {
     name, title: manifest.app?.name ?? manifest.name ?? titleOf(name),
-    data, dataCrate, typescript: existsSync(resolve(dir, 'app.ts')),
+    data, dataCrate, rustNative, nativeCrate, typescript: existsSync(resolve(dir, 'app.ts')),
     native: nativePackages(dir).map(pkg => pkg.name), preload: Object.keys(manifest.preload ?? {}).length > 0,
     updates: manifest.deploy?.store?.android === 'A',
   };
@@ -250,15 +206,16 @@ function hostConfiguration(dir, manifest, name, members, generated) {
 
 function hostCrateFiles(kind, config, app, dep) {
   const data = config.data && { ...config.data, dependency: dep(config.dataCrate.dir) };
+  const rustNative = config.rustNative && { ...config.rustNative, dependency: dep(config.nativeCrate.dir) };
   const files = data && !config.typescript ? rustCrateFiles : crateFiles;
-  return files(kind, { ...config, native: config.native.length > 0, data, app, dep });
+  return files(kind, { ...config, native: config.native.length > 0, data, rustNative, app, dep });
 }
 
 /** A host crate's files, keyed by path under the crate's directory. `dep(path)` is a dependency's path from there and
  * `app` the app directory's, as Rust strings' content; `native` attaches the factory the bake writes for a package
  * that fills the native slot; `updates` links the Android library's update store (`deploy.store.android` "A",
  * LLP 1030.006 D3), which a library at "0" does not carry. */
-function crateFiles(kind, { name, title, dep, app, native = false, preload = false, data = null, updates = false }) {
+function crateFiles(kind, { name, title, dep, app, native = false, preload = false, data = null, rustNative = null, updates = false }) {
   const header = (target) => `[package]
 name = "${name}-${kind}"
 version.workspace = true
@@ -370,8 +327,12 @@ const COMPAT: &str = include_str!(concat!(env!("OUT_DIR"), "/compat.json"));
   const build = `[build-dependencies]
 exact-js-bake = ${dep('js/bake')}${gated ? `\nexact-update-trust-gate = ${dep('tools/update-trust-gate')}` : ''}
 ${data ? `exact-data = ${dep('data')}\nexact-runner = ${dep('runner')}\n${data.krate} = ${data.dependency}\n` : ''}`;
-  // What the composition links beside the TypeScript module.
-  const linked = data ? `exact-data = ${dep('data')}\nexact-data-host = ${dep('data/host')}\nexact-runner = ${dep('runner')}\n${data.krate} = ${data.dependency}\n` : '';
+  // What the composition links beside the TypeScript module (and host-pinned rust.native on native targets only).
+  const linkedLines = [
+    ...(data ? [`exact-data = ${dep('data')}`, `exact-data-host = ${dep('data/host')}`, `exact-runner = ${dep('runner')}`, `${data.krate} = ${data.dependency}`] : []),
+    ...nativeDeps(kind, rustNative),
+  ];
+  const linked = linkedLines.length ? `${linkedLines.join('\n')}\n` : '';
   if (kind === 'web') return {
     'Cargo.toml': `${header('[lib]\ncrate-type = ["cdylib", "rlib"]')}exact-logic = ${dep('logic')}
 exact-web = ${dep('host/web')}
@@ -499,7 +460,7 @@ ${module(false)}include!(concat!(env!("OUT_DIR"), "/logic.rs"));
 include!(concat!(env!("OUT_DIR"), "/packages.rs"));
 include!(concat!(env!("OUT_DIR"), "/hatches.rs"));
 fn main() {
-    let composed = exact_painted::Composed { hatches: exact_hatches(), packages: exact_packages() };
+    let composed = exact_painted::Composed { hatches: exact_hatches(), packages: exact_packages(), ..Default::default() };
     std::process::exit(exact_windows::run_baked::<AppData, ADMIT_AGENT>(${JSON.stringify(title)}, window(), PLAN, COMPAT, composed, SERVICES));
 }
 `,
@@ -680,7 +641,7 @@ function writeShells(dir, manifest = readBaseManifest(dir), name = null, shells,
   name = appCrateName(dir, name ?? basename(dir));
   const crates = shellCrates(manifest), members = appMembers(dir, name);
   const config = hostConfiguration(dir, manifest, name, members.host, true);
-  const { title, native, data, dataCrate, typescript, preload, updates } = config;
+  const { title, native, data, rustNative, dataCrate, typescript, preload, updates } = config;
   const workspaceTitle = crates.includes('android') ? titleOf(name) : title;
   const taken = takenFromExact2(members.host.map(member => member.manifest), []), checkout = cargoCheckout(dir, true);
   const copied = ['rust-toolchain.toml', '.cargo/config.toml'].map(file => [file, readFileSync(resolve(ROOT, file), 'utf8')]);
@@ -699,10 +660,10 @@ function writeShells(dir, manifest = readBaseManifest(dir), name = null, shells,
   // manifest's platforms, the app's name, its own crates and the package that fills the native slot.
   const commit = checkoutHead(ROOT) ?? '';
   const stamp = {
-    exact2: ROOT, app: dir, commit, name, title, crates, native, members: own, taken: taken.stamp, data, typescript,
+    exact2: ROOT, app: dir, commit, name, title, crates, native, members: own, taken: taken.stamp, data, rustNative, typescript,
     ...(preload ? { preload } : {}),
     ...(updates ? { updates } : {}),
-    inputs: createHash('sha256').update([readFileSync(fileURLToPath(import.meta.url), 'utf8'), APPLE_BUILD_SCRIPT, ...copied.map(([, text]) => text), ...patches, sdkLock].join('\0')).digest('hex'),
+    inputs: createHash('sha256').update([readFileSync(fileURLToPath(import.meta.url), 'utf8'), readFileSync(new URL('./app-shells-rust.mjs', import.meta.url), 'utf8'), APPLE_BUILD_SCRIPT, ...copied.map(([, text]) => text), ...patches, sdkLock].join('\0')).digest('hex'),
   };
   const workspaceManifest = `# ${commentTitle(workspaceTitle)}'s native workspace, generated by exact2 from app.json and the app's own crates (LLP 1153 D1,
 # LLP 1153.003 D1): never edited, rewritten when the manifest's platforms, the app's crates or the checkout change. A

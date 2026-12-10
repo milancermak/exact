@@ -292,3 +292,75 @@ fn nested_packages_are_excluded_from_path_crate_digest() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Host-pinned `rust.native` crates (and their dependencies) stay outside
+/// `rust.data`'s compatibility closure: neither under `rust.mode = "wasm"` OTA
+/// nor under `rust.mode = "off"` does editing `rust.native` or its dependencies
+/// move `compatibility_id` or enter `dataCrate`.
+#[test]
+fn rust_native_and_its_dependencies_stay_outside_ota_compat_closure() {
+    let dir = app("rust-native-exclusion");
+    std::fs::remove_dir_all(dir.join("data")).unwrap();
+    std::fs::write(
+        dir.join("Cargo.toml"),
+        "[workspace]\nmembers = [\"host\", \"data\", \"native\", \"native-transport\"]\nresolver = \"2\"\n",
+    )
+    .unwrap();
+    krate(
+        &dir.join("host"),
+        "app-apple",
+        "[dependencies]\napp-data = { path = \"../data\" }\napp-native = { path = \"../native\" }\n",
+    );
+    krate(&dir.join("data"), "app-data", "");
+    krate(
+        &dir.join("native"),
+        "app-native",
+        "[dependencies]\nnative-transport = { path = \"../native-transport\" }\n",
+    );
+    krate(&dir.join("native-transport"), "native-transport", "");
+
+    for (mode, expect_data_crate) in [("wasm", false), ("off", true)] {
+        std::fs::write(
+            dir.join("app.json"),
+            format!(
+                "{{\"name\":\"Test\",\"app\":{{\"id\":\"com.exact.rn.compat\",\"name\":\"Rn\"}},\"rust\":{{\"mode\":\"{mode}\",\"module\":{{\"package\":\"app-data\"}},\"data\":{{\"crate\":\"app-data\",\"type\":\"app_data::App\"}},\"native\":{{\"crate\":\"app-native\",\"type\":\"app_native::Runtime\"}}}}}}"
+            ),
+        )
+        .unwrap();
+
+        let before = id(&dir, "ios");
+        let before_inputs = inputs(&dir);
+        assert_eq!(before_inputs["rustMode"], mode);
+        assert!(before_inputs.get("rustData").is_some());
+        assert!(before_inputs.get("rustNative").is_none());
+        if expect_data_crate {
+            assert!(before_inputs["dataCrate"].is_object());
+            assert!(before_inputs["dataCrate"].get("crates").is_none());
+        } else {
+            assert!(before_inputs["dataCrate"].is_null());
+        }
+
+        // Verify path_crates_in on data/ never discovers app-native or native-transport.
+        let found =
+            super::super::path_crates_in(&dir.join("data"), &dir, "ios", Some("app-apple"), None)
+                .unwrap();
+        let dep_names: Vec<&str> = found.crates.iter().map(|(n, _)| n.as_str()).collect();
+        assert!(!dep_names.contains(&"app-native"), "{dep_names:?}");
+        assert!(!dep_names.contains(&"native-transport"), "{dep_names:?}");
+
+        // Edit both rust.native and its dependency: compat id MUST NOT move!
+        std::fs::write(dir.join("native/src/lib.rs"), "pub const A: u8 = 99;\n").unwrap();
+        std::fs::write(
+            dir.join("native-transport/src/lib.rs"),
+            "pub const A: u8 = 77;\n",
+        )
+        .unwrap();
+        assert_eq!(
+            before,
+            id(&dir, "ios"),
+            "mode={mode}: editing rust.native or its deps must not rotate compat id"
+        );
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -1390,6 +1390,17 @@
               "required": ["crate", "type"],
               "additionalProperties": false,
               "description": "The Rust data crate that answers the app's sources (LLP 1153.003 D2). The host crates link it and bake the first frame through it; with app.ts beside it, it answers the sources its RUST_SOURCES names and TypeScript the rest."
+            },
+            "native": {
+              "type": "object",
+              "properties": {
+                "crate": {"type": "string", "pattern": "^[a-zA-Z0-9_-]+$", "description": "The Cargo package of the host-pinned Rust native runtime crate beside app.json."},
+                "type": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*(::[A-Za-z_][A-Za-z0-9_]*)+$", "description": "The RustNative type, by its path from the crate's library: `pinapp_native::Runtime`."},
+                "source": {"type": "string", "description": "The constructor when it is not `<type>::default()`: the type itself (a unit struct), or `<type>::new(…)` with literal arguments."}
+              },
+              "required": ["crate", "type"],
+              "additionalProperties": false,
+              "description": "Optional host-pinned Rust native runtime crate linked into native host shells only (never compiled to wasm32, omitted on Web, and excluded from OTA compatibility IDs)."
             }
           },
           "additionalProperties": false

@@ -2,7 +2,7 @@
 #[test]
 fn the_canvas_host_is_handed_the_hatches_with_or_without_an_update_store() {
     for updates in [false, true] {
-        let entry = super::android_host(updates);
+        let entry = super::android_host(updates, false);
         assert!(entry.starts_with("include!(concat!(env!(\"OUT_DIR\"), \"/hatches.rs\"));"));
         assert!(
             entry.contains("hatches = crate::exact_hatches()"),
@@ -743,5 +743,77 @@ fn portable_rel_prefixes_drive_like_posix_dirs_and_watch_app_includes_watch_entr
             sources.watch_names.get(&dial).map(String::as_str),
             Some("node_modules/dial/index.contract")
         );
+    }
+}
+
+#[test]
+fn host_emits_rust_native_wiring_only_on_native_targets() {
+    let dir = crate::TempDir(
+        std::env::temp_dir().join(format!("exact-bake-rust-native-{}", std::process::id())),
+    );
+    std::fs::create_dir_all(&*dir).unwrap();
+    std::fs::write(
+        dir.join("app.json"),
+        r#"{"app":{"id":"com.exact.rn","name":"Rn"},"deploy":{"store":{"linux":"0","ios":"0","macos":"0","android":"0","windows":"0"}},"rust":{"mode":"wasm","data":{"crate":"app-data","type":"app_data::App"},"native":{"crate":"app-native","type":"app_native::Native"}}}"#,
+    )
+    .unwrap();
+    let plan = contract::compile("component App\n  view\n    text \"hi\"\n").unwrap();
+    let manifest = contract::Manifest::read(&dir).unwrap();
+    let mut base = crate::Compat {
+        inputs: serde_json::json!({
+            "app": "com.exact.rn",
+            "platform": "ios",
+            "store": { "L": "A" },
+            "linked": [],
+            "modules": [],
+        }),
+        window_controls_overlay: false,
+        ..Default::default()
+    };
+
+    for platform in ["ios", "macos", "linux", "windows", "android", "web"] {
+        base.inputs["platform"] = serde_json::json!(if platform == "android" {
+            "linux"
+        } else {
+            platform
+        });
+        base.inputs["store"]["L"] =
+            serde_json::json!(if platform == "windows" || platform == "web" {
+                "0"
+            } else {
+                "A"
+            });
+        let out = super::host(
+            platform,
+            &super::Shape::APP,
+            &dir,
+            &plan,
+            if platform == "windows" {
+                "x86_64-pc-windows-msvc"
+            } else {
+                "aarch64-unknown-linux-gnu"
+            },
+            &base,
+            &manifest,
+            &dir,
+        );
+        if platform == "web" {
+            assert!(
+                !out.contains("exact_rust_native"),
+                "web must omit rust_native: {out}"
+            );
+            assert!(
+                !out.contains("app_native"),
+                "web must omit app_native: {out}"
+            );
+        } else {
+            assert!(out.contains("fn exact_rust_native()"), "{platform}: {out}");
+            assert!(out.contains("::app_native::Native"), "{platform}: {out}");
+            match platform {
+                "ios" | "macos" => assert!(out.contains("rust_native = exact_rust_native()"), "{platform}: {out}"),
+                "android" => assert!(out.contains("canvas_jni!(crate::AppData, hatches = crate::exact_hatches(), updates = exact_painted_update::open, rust_native = exact_rust_native())"), "{out}"),
+                _ => assert!(out.contains("rust_native: exact_rust_native()"), "{platform}: {out}"),
+            }
+        }
     }
 }

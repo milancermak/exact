@@ -6,7 +6,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, 
 import { homedir, tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { createApp } from '../game/new.mjs';
-import { ensureShells, rustDataOf } from './app-shells.mjs';
+import { ensureShells, rustDataOf, rustNativeOf } from './app-shells.mjs';
 import { authoredWorkspace } from './cargo-check.mjs';
 import { buildModule } from '../host/web-js/module.mjs';
 import { hostTriple } from './tools.mjs';
@@ -556,3 +556,206 @@ test('a GPU crate builds in .exact/gpu, apart from the host\'s graph, and captur
     rmSync(scratch, { recursive: true, force: true });
   }
 }, 300_000);
+
+test('rust.native schema, shell generation across all targets, web omission, and end-to-end macOS smoke run', async () => {
+  const { validate } = await import('./app.mjs');
+  const schema = JSON.parse(readFileSync(resolve(import.meta.dir, 'app.schema.json'), 'utf8'));
+  const validManifest = {
+    name: 'Nativa',
+    app: { id: 'com.exact.nativa', name: 'Nativa' },
+    rust: {
+      mode: 'wasm',
+      data: { crate: 'nativa-data', type: 'nativa_data::Nativa' },
+      native: { crate: 'nativa-native', type: 'nativa_native::Runtime', source: 'nativa_native::Runtime::new(7)' },
+    },
+  };
+  assert.deepEqual(validate(validManifest.rust, schema.properties.rust, 'rust', schema), []);
+  assert.deepEqual(rustNativeOf(validManifest), {
+    krate: 'nativa-native',
+    ty: 'nativa_native::Runtime',
+    lib: 'nativa_native',
+    source: 'nativa_native::Runtime::new(7)',
+  });
+  assert.deepEqual(
+    rustNativeOf({ rust: { native: { crate: 'x-native', type: 'x_native::Runtime' } } }),
+    { krate: 'x-native', ty: 'x_native::Runtime', lib: 'x_native', source: 'x_native::Runtime::default()' },
+  );
+  assert.throws(() => rustNativeOf({ rust: { native: { crate: 'x-native', type: 'Runtime' } } }), /rust\.native\.type/);
+  assert.throws(() => rustNativeOf({ rust: { native: { crate: 'x-native', type: 'x_native::Runtime', packages: [] } } }), /rust\.native takes/);
+
+  const root = resolve(import.meta.dir, '..');
+  const scratch = realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-rust-native-e2e-')));
+  const dir = resolve(scratch, 'nativa');
+  try {
+    createApp(dir, { rust: true, title: 'Nativa', with: ['ios', 'macos', 'linux', 'windows', 'android'] });
+    writeFileSync(
+      resolve(dir, 'app.contract'),
+      'component App\n  resource ping = ping() as shape number\n  view\n    text "ready"\n',
+    );
+    writeFileSync(
+      resolve(dir, 'data/src/lib.rs'),
+      `use exact_runner::{Answer, DataError, DataSource, Outcome, Request, Store, Value};
+
+#[derive(Default)]
+pub struct Nativa;
+
+impl DataSource for Nativa {
+    fn query(&mut self, name: &str, _: &[Value]) -> Result<Value, DataError> {
+        Err(DataError::UnknownSource(name.into()))
+    }
+    fn answer(&mut self, store: &mut Store, source: &str, _: &[Value]) -> Result<Answer, DataError> {
+        match source {
+            "ping" => {
+                store.observe_topic("status");
+                Ok(Answer::Later(Request::rust_native(vec![0xFF, 0x00, 0xA1])))
+            }
+            _ => Err(DataError::UnknownSource(source.into())),
+        }
+    }
+    fn parse(&mut self, store: &mut Store, source: &str, _: &[Value], outcome: Outcome) -> Result<Answer, DataError> {
+        store.observe_topic("status");
+        match (source, outcome) {
+            ("ping", Outcome::Response(res)) => Ok(Answer::Now(Value::Number(res.body.len() as f64))),
+            (_, other) => Err(DataError::Unavailable(format!("{other:?}"))),
+        }
+    }
+}
+`,
+    );
+
+    // Host-pinned rust.native crate that MUST fail compilation if ever pulled into wasm32.
+    mkdirSync(resolve(dir, 'native/src'), { recursive: true });
+    writeFileSync(
+      resolve(dir, 'native/Cargo.toml'),
+      `[package]
+name = "nativa-native"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+workspace = "../.exact/shells"
+
+[lib]
+name = "nativa_native"
+crate-type = ["rlib"]
+
+[dependencies]
+exact-runner.workspace = true
+`,
+    );
+    writeFileSync(
+      resolve(dir, 'native/src/lib.rs'),
+      `#[cfg(target_arch = "wasm32")]
+compile_error!("host-pinned rust.native must never compile for wasm32");
+
+use exact_runner::{NativeContext, NativeHandler, Outcome, Response, RustNative};
+use std::sync::Arc;
+
+pub struct Runtime(u8);
+
+impl Runtime {
+    pub fn new(tag: u8) -> Self {
+        Self(tag)
+    }
+}
+
+impl RustNative for Runtime {
+    fn start(self, ctx: NativeContext) -> NativeHandler {
+        assert!(ctx.agent, "EXACT_AGENT=1 must propagate to NativeContext.agent");
+        let tag = self.0;
+        Arc::new(move |mut body, reply| {
+            body.push(tag);
+            reply.send(Outcome::Response(Response {
+                status: 200,
+                headers: Vec::new(),
+                body,
+            }));
+        })
+    }
+}
+`,
+    );
+
+    const manifest = JSON.parse(readFileSync(resolve(dir, 'app.json'), 'utf8'));
+    manifest.deploy = { store: { ios: '0', macos: '0', linux: '0', windows: '0', android: '0', web: '0' } };
+    manifest.rust = {
+      mode: 'wasm',
+      data: { crate: 'nativa-data', type: 'nativa_data::Nativa' },
+      native: { crate: 'nativa-native', type: 'nativa_native::Runtime', source: 'nativa_native::Runtime::new(7)' },
+    };
+    writeFileSync(resolve(dir, 'app.json'), JSON.stringify(manifest, null, 2));
+
+    const { workspace } = ensureShells(dir);
+
+    // Verify shell Cargo manifests: native targets link `nativa-native` ONLY in dependencies,
+    // never in `[build-dependencies]`, never in `web`, never in `module`, and never in `data`.
+    for (const kind of ['apple', 'linux', 'windows', 'android']) {
+      const toml = Bun.TOML.parse(readFileSync(resolve(workspace, kind, 'Cargo.toml'), 'utf8'));
+      const targetDeps = kind === 'android'
+        ? toml.target?.['cfg(target_os = "android")']?.dependencies
+        : toml.dependencies;
+      assert.ok(targetDeps?.['nativa-native'], `${kind}/Cargo.toml must depend on nativa-native`);
+      assert.equal(toml['build-dependencies']?.['nativa-native'], undefined, `${kind} must not put rust.native in [build-dependencies]`);
+    }
+    const webToml = Bun.TOML.parse(readFileSync(resolve(workspace, 'web/Cargo.toml'), 'utf8'));
+    assert.equal(webToml.dependencies?.['nativa-native'], undefined, 'web/Cargo.toml must omit rust.native');
+    assert.equal(webToml['build-dependencies']?.['nativa-native'], undefined);
+    const modToml = Bun.TOML.parse(readFileSync(resolve(workspace, 'module/Cargo.toml'), 'utf8'));
+    assert.equal(modToml.dependencies?.['nativa-native'], undefined, 'module/Cargo.toml must omit rust.native');
+    const dataToml = Bun.TOML.parse(readFileSync(resolve(dir, 'data/Cargo.toml'), 'utf8'));
+    assert.equal(dataToml.dependencies?.['nativa-native'], undefined, 'data/Cargo.toml must omit rust.native');
+
+    const env = { ...process.env, CARGO_TARGET_DIR: resolve(root, 'target'), HERMES_LEAN_SYS_OFFLINE: '1' };
+
+    // 1. Web + wasmi OTA module compile for wasm32-unknown-unknown without touching rust.native.
+    const webCheck = spawnSync(
+      'cargo',
+      ['check', '--offline', '--locked', '--target', 'wasm32-unknown-unknown', '--lib', '-p', 'nativa-web', '-p', 'nativa-module'],
+      { cwd: workspace, env, encoding: 'utf8', timeout: 300_000 },
+    );
+    assert.equal(webCheck.status, 0, webCheck.stderr || webCheck.error?.message);
+
+    if (process.platform === 'darwin') {
+      // 2. Apple host (macOS + iOS) compiles cleanly with host_rust + Swift coexistence wiring.
+      const macCheck = spawnSync(
+        'cargo',
+        ['check', '--offline', '--locked', '-p', 'nativa-apple'],
+        { cwd: workspace, env, encoding: 'utf8', timeout: 300_000 },
+      );
+      assert.equal(macCheck.status, 0, macCheck.stderr || macCheck.error?.message);
+
+      const iosCheck = spawnSync(
+        'cargo',
+        ['check', '--offline', '--locked', '--target', 'aarch64-apple-ios', '-p', 'nativa-apple'],
+        { cwd: workspace, env, encoding: 'utf8', timeout: 300_000 },
+      );
+      assert.equal(iosCheck.status, 0, iosCheck.stderr || iosCheck.error?.message);
+    }
+
+    // 3. Build & execute the native host binary (`nativa-linux`, pure-Rust painted host on macOS/Linux)
+    // and verify raw binary `exact-rust:` round-trip ([0xFF, 0x00, 0xA1] + 0x07 -> length 4).
+    const built = spawnSync(
+      'cargo',
+      ['build', '--offline', '--locked', '-p', 'nativa-linux'],
+      { cwd: workspace, env, encoding: 'utf8', timeout: 300_000 },
+    );
+    assert.equal(built.status, 0, built.stderr || built.error?.message);
+    const bin = resolve(root, 'target/debug/nativa-linux');
+    const smoke = spawnSync(
+      bin,
+      [],
+      {
+        cwd: dir,
+        env: { ...env, EXACT_AGENT: '1' },
+        input: '{"op":"clock","settle":true}\n{"op":"state"}\n',
+        encoding: 'utf8',
+        timeout: 60_000,
+      },
+    );
+    assert.equal(smoke.status, 0, smoke.stderr || smoke.error?.message);
+    const state = JSON.parse(smoke.stdout.trimEnd().split('\n').at(-1));
+    assert.equal(state.resources.ping, 4, `expected settled raw binary length 4, got ${JSON.stringify(state.resources)}`);
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}, 600_000);

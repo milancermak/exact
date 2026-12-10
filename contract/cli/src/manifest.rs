@@ -431,6 +431,15 @@ impl Manifest {
         }
     }
 
+    /// Host-pinned `rust.native`: optional native runtime crate linked into native host shells
+    /// only (excluded from `wasm32` / Web and OTA compatibility closures).
+    pub fn rust_native(&self) -> Result<Option<RustNative>, String> {
+        match self.json.pointer("/rust/native") {
+            None => Ok(None),
+            Some(value) => RustNative::from_json(value).map(Some),
+        }
+    }
+
     /// `share_target` when it registers on `platform` (LLP 1133.024 D1); always
     /// validates `share_target.hosts` when present.
     pub fn share_target_on(&self, platform: &str) -> Result<Option<&serde_json::Value>, String> {
@@ -472,77 +481,109 @@ pub struct RustData {
     pub packages: Vec<String>,
 }
 
+/// Host-pinned `rust.native`: a runtime crate linked into native host shells only.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RustNative {
+    /// The native runtime crate's Cargo package (`pinapp-native`).
+    pub krate: String,
+    /// The `RustNative` type, by its path from the crate's library (`pinapp_native::Runtime`).
+    pub ty: String,
+    /// The constructor: `source`, or `<type>::default()` when the manifest names none.
+    pub source: String,
+}
+
+fn parse_rust_crate(
+    value: &serde_json::Value,
+    field: &str,
+    allow_packages: bool,
+) -> Result<(String, String, String, Vec<String>), String> {
+    let object = value
+        .as_object()
+        .ok_or_else(|| format!("{field} must be an object"))?;
+    if let Some(key) = object.keys().find(|k| {
+        !matches!(k.as_str(), "crate" | "type" | "source")
+            && !(allow_packages && k.as_str() == "packages")
+    }) {
+        let keys = if allow_packages {
+            "crate, type, source and packages"
+        } else {
+            "crate, type and source"
+        };
+        return Err(format!("{field} takes {keys}, not {key}"));
+    }
+    let text = |key: &str| {
+        object
+            .get(key)
+            .map(|v| v.as_str().ok_or(format!("{field}.{key} must be a string")))
+    };
+    let krate = text("crate")
+        .ok_or_else(|| format!("{field} requires the crate's Cargo package in `crate`"))??;
+    if krate.is_empty()
+        || !krate
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+    {
+        return Err(format!(
+            "{field}.crate is not a Cargo package name: {krate}"
+        ));
+    }
+    let ty =
+        text("type").ok_or_else(|| format!("{field} requires the type's path in `type`"))??;
+    let segments: Vec<&str> = ty.split("::").collect();
+    if segments.len() < 2 || !segments.iter().all(|s| identifier(s)) {
+        return Err(format!(
+            "{field}.type is a path from the crate's library, as `pinapp_data::Pins`: {ty}"
+        ));
+    }
+    let source = match text("source").transpose()? {
+        None => format!("{ty}::default()"),
+        Some(source) if constructs(ty, source) => source.to_string(),
+        Some(source) => {
+            return Err(format!(
+                "{field}.source is `{ty}`, `{ty}::default()` or `{ty}::new(…)` with literal arguments, not {source}; a source built from anything else is a module of its own (rust.module.package)"
+            ))
+        }
+    };
+    let packages = match object.get("packages") {
+        None => Vec::new(),
+        Some(value) => {
+            let items = value
+                .as_array()
+                .ok_or("rust.data.packages must be an array of package names")?;
+            let mut out = Vec::with_capacity(items.len());
+            for item in items {
+                let name = item
+                    .as_str()
+                    .ok_or("rust.data.packages entries must be strings")?;
+                if !valid_package_name(name) {
+                    return Err(format!(
+                        "rust.data.packages entry is not a package name: {name}"
+                    ));
+                }
+                out.push(name.to_string());
+            }
+            out
+        }
+    };
+    Ok((krate.to_string(), ty.to_string(), source, packages))
+}
+
 impl RustData {
     pub(crate) fn from_json(value: &serde_json::Value) -> Result<RustData, String> {
-        let object = value.as_object().ok_or("rust.data must be an object")?;
-        if let Some(key) = object
-            .keys()
-            .find(|k| !matches!(k.as_str(), "crate" | "type" | "source" | "packages"))
-        {
-            return Err(format!(
-                "rust.data takes crate, type, source and packages, not {key}"
-            ));
-        }
-        let text = |key: &str| {
-            object.get(key).map(|v| {
-                v.as_str()
-                    .ok_or(format!("rust.data.{key} must be a string"))
-            })
-        };
-        let krate = text("crate")
-            .ok_or("rust.data requires the data crate's Cargo package in `crate`")??;
-        if krate.is_empty()
-            || !krate
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
-        {
-            return Err(format!(
-                "rust.data.crate is not a Cargo package name: {krate}"
-            ));
-        }
-        let ty = text("type").ok_or("rust.data requires the source type's path in `type`")??;
-        let segments: Vec<&str> = ty.split("::").collect();
-        if segments.len() < 2 || !segments.iter().all(|s| identifier(s)) {
-            return Err(format!(
-                "rust.data.type is a path from the data crate's library, as `pinapp_data::Pins`: {ty}"
-            ));
-        }
-        let source = match text("source").transpose()? {
-            None => format!("{ty}::default()"),
-            Some(source) if constructs(ty, source) => source.to_string(),
-            Some(source) => {
-                return Err(format!(
-                    "rust.data.source is `{ty}`, `{ty}::default()` or `{ty}::new(…)` with literal arguments, not {source}; a source built from anything else is a module of its own (rust.module.package)"
-                ))
-            }
-        };
-        let packages = match object.get("packages") {
-            None => Vec::new(),
-            Some(value) => {
-                let items = value
-                    .as_array()
-                    .ok_or("rust.data.packages must be an array of package names")?;
-                let mut out = Vec::with_capacity(items.len());
-                for item in items {
-                    let name = item
-                        .as_str()
-                        .ok_or("rust.data.packages entries must be strings")?;
-                    if !valid_package_name(name) {
-                        return Err(format!(
-                            "rust.data.packages entry is not a package name: {name}"
-                        ));
-                    }
-                    out.push(name.to_string());
-                }
-                out
-            }
-        };
+        let (krate, ty, source, packages) = parse_rust_crate(value, "rust.data", true)?;
         Ok(RustData {
-            krate: krate.to_string(),
-            ty: ty.to_string(),
+            krate,
+            ty,
             source,
             packages,
         })
+    }
+}
+
+impl RustNative {
+    pub(crate) fn from_json(value: &serde_json::Value) -> Result<RustNative, String> {
+        let (krate, ty, source, _) = parse_rust_crate(value, "rust.native", false)?;
+        Ok(RustNative { krate, ty, source })
     }
 }
 
@@ -718,7 +759,20 @@ fn validate_rust_policy(value: &serde_json::Value, depth: u8) -> Result<(), Stri
                     "data" if depth == 2 => {
                         RustData::from_json(value)?;
                     }
+                    "native" if depth == 2 => {
+                        RustNative::from_json(value)?;
+                    }
                     _ => return Err(format!("invalid rust policy key or value: {key}")),
+                }
+            }
+            if let (Some(data), Some(native)) = (object.get("data"), object.get("native")) {
+                if let (Ok(d), Ok(n)) = (RustData::from_json(data), RustNative::from_json(native)) {
+                    if d.krate == n.krate {
+                        return Err(format!(
+                            "rust.native.crate ({}) must be a separate crate from rust.data.crate",
+                            n.krate
+                        ));
+                    }
                 }
             }
             Ok(())
@@ -1178,6 +1232,45 @@ mod rust_data_tests {
                 .unwrap(),
             "off"
         );
+    }
+
+    #[test]
+    fn rust_native_parses_and_rejects_same_crate_as_rust_data() {
+        let m = Manifest {
+            json: serde_json::json!({
+                "rust": {
+                    "mode": "wasm",
+                    "data": {"crate": "pins-data", "type": "pins_data::Pins"},
+                    "native": {"crate": "pins-native", "type": "pins_native::Transport"}
+                }
+            }),
+            id: "test.app".into(),
+            name: "Test".into(),
+            declared: true,
+        };
+        assert_eq!(
+            m.rust_native().unwrap(),
+            Some(super::RustNative {
+                krate: "pins-native".into(),
+                ty: "pins_native::Transport".into(),
+                source: "pins_native::Transport::default()".into(),
+            })
+        );
+        assert_eq!(m.rust_mode("ios", true).unwrap(), "wasm");
+
+        let colliding = Manifest {
+            json: serde_json::json!({
+                "rust": {
+                    "data": {"crate": "pins-data", "type": "pins_data::Pins"},
+                    "native": {"crate": "pins-data", "type": "pins_data::Native"}
+                }
+            }),
+            id: "test.app".into(),
+            name: "Test".into(),
+            declared: true,
+        };
+        let err = colliding.rust_mode("ios", true).unwrap_err();
+        assert!(err.contains("separate crate"), "{err}");
     }
 }
 

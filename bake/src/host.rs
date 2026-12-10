@@ -709,13 +709,34 @@ fn host(
     manifest: &contract::Manifest,
     out: &Path,
 ) -> String {
+    let rust_native = (platform != "web")
+        .then(|| {
+            manifest
+                .rust_native()
+                .unwrap_or_else(|e| panic!("app.json: {e}"))
+        })
+        .flatten();
+    if let (Ok(Some(data)), Some(native)) = (manifest.rust_data(), &rust_native) {
+        assert_ne!(
+            data.krate, native.krate,
+            "rust.native.crate ({}) must be a separate crate from rust.data.crate",
+            native.krate
+        );
+    }
+    let rust_native_fn = rust_native_helper(platform, rust_native.as_ref());
     let composed = if shape.composed {
         // The packages' Linux or Windows implementations (`exact_packages()`) and the app's Rust hatches
         // (`exact_hatches()`, from modules/<platform>), as a TypeScript app's crates compose them.
         contract::native::write_desktop_packages(platform, app, &baked.encode(), target, out)
             .and_then(|()| contract::native::write_desktop_hatches(platform, app, target, out))
             .unwrap_or_else(|e| panic!("packages: {e}"));
-        "exact_painted::Composed { packages: exact_packages(), hatches: exact_hatches() }"
+        if rust_native.is_some() {
+            "exact_painted::Composed { packages: exact_packages(), hatches: exact_hatches(), rust_native: exact_rust_native() }"
+        } else {
+            "exact_painted::Composed { packages: exact_packages(), hatches: exact_hatches(), ..Default::default() }"
+        }
+    } else if rust_native.is_some() {
+        "exact_painted::Composed { packages: exact_packages(), rust_native: exact_rust_native(), ..Default::default() }"
     } else {
         "exact_painted::Composed { packages: exact_packages(), ..Default::default() }"
     };
@@ -752,28 +773,61 @@ include!(concat!(env!("OUT_DIR"), "/hatches.rs"));"#
             } else {
                 ("PLAN", "COMPAT")
             };
+            let rn = if rust_native.is_some() {
+                ", rust_native = exact_rust_native()"
+            } else {
+                ""
+            };
             // What the archive links, as its compatibility inputs name it (LLP 1047.001 D2).
             format!(
-                "{}{host}::host!(AppData, {plan}, {compat_json}; linked = EXACT_LINKED);",
+                "{}{host}::host!(AppData, {plan}, {compat_json}; linked = EXACT_LINKED{rn});",
                 crate::apple_link(compat, host)
             )
         }
-        "android" => android_host(shape.composed && compat.inputs["store"]["L"] != "0"),
+        "android" => android_host(
+            shape.composed && compat.inputs["store"]["L"] != "0",
+            rust_native.is_some(),
+        ),
         _ => panic!("unsupported host platform: {platform}"),
     };
-    format!("{packages}\n{main}")
+    format!("{packages}\n{rust_native_fn}{main}")
+}
+
+fn rust_native_helper(platform: &str, rust_native: Option<&contract::RustNative>) -> String {
+    let Some(native) = rust_native else {
+        return String::new();
+    };
+    let host_crate = match platform {
+        "macos" | "ios" => "exact_apple",
+        "linux" | "windows" | "android" => "exact_painted",
+        _ => return String::new(),
+    };
+    format!(
+        "fn exact_rust_native() -> ::std::option::Option<::{host_crate}::rust_native::Install> {{\n\
+         \x20   fn __make() -> ::{} {{ ::{} }}\n\
+         \x20   ::std::option::Option::Some(::{host_crate}::rust_native::Install::from_fn(|ctx| {{\n\
+         \x20       ::{host_crate}::rust_native::RustNative::start(__make(), ctx)\n\
+         \x20   }}))\n\
+         }}\n",
+        native.ty, native.source
+    )
 }
 
 /// The Canvas host's exports over `AppData`, with the hatches `android_entry` wrote, an app's and a game's alike (LLP
 /// 1115.001.000 D4, D5); `updates`, the update store's opener, which an app's crate links at deploy.store.android "A"
 /// (LLP 1030.006 D3).
-fn android_host(updates: bool) -> String {
+fn android_host(updates: bool, has_rust_native: bool) -> String {
     let updates = if updates {
         ", updates = exact_painted_update::open"
     } else {
         ""
     };
-    format!("include!(concat!(env!(\"OUT_DIR\"), \"/hatches.rs\"));\nexact_painted::canvas_jni!(crate::AppData, hatches = crate::exact_hatches(){updates});")
+    let rust_native = if has_rust_native {
+        ", rust_native = exact_rust_native()"
+    } else {
+        ""
+    };
+    format!("include!(concat!(env!(\"OUT_DIR\"), \"/hatches.rs\"));\nexact_painted::canvas_jni!(crate::AppData, hatches = crate::exact_hatches(){updates}{rust_native});")
 }
 
 /// The Apple host's exports over `AppData`, with the plan and compat.json named by the Rust expressions `plan` and
