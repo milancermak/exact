@@ -1065,6 +1065,16 @@ impl<D: DataSource> Host<D> {
         self.runner.native_work(request)
     }
 
+    /// A host-pinned `rust.native` call's work: handed directly to
+    /// [`exact_runner::Native::rust_handler`], off this thread.
+    pub fn rust_native_work(&mut self, request: &exact_runner::Request) -> exact_runner::Dispatch {
+        self.runner.rust_native_work(request)
+    }
+
+    pub(crate) fn data_activated(&self) -> bool {
+        self.data_activated
+    }
+
     /// Work a source held at dispatch that the last commit released.
     pub fn release_work(&mut self) -> Vec<(u64, exact_runner::Dispatch)> {
         self.runner.release_work()

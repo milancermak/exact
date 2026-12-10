@@ -71,12 +71,16 @@ macro_rules! canvas_jni_start {
                 $crate::journal::launch_parts_done();
             });
             let updates = updates().map(|open| (open, std::path::Path::new(store)));
-            let host = Host::boot(
+            let host = Host::boot_composed(
                 exact_plan(),
                 exact_compat(),
                 size,
                 scale,
-                hatches(),
+                $crate::app::Composed {
+                    hatches: hatches(),
+                    rust_native: rust_native(),
+                    ..Default::default()
+                },
                 updates,
                 FOLD_ACCENTS,
             )?;

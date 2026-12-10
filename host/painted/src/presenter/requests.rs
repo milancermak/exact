@@ -29,6 +29,7 @@ pub(super) mod open_url;
 pub(crate) mod packages;
 #[cfg(test)]
 mod packages_tests;
+mod rust_native;
 
 /// A package's synchronous form is installed even in an APK with no app module.
 #[cfg(any(target_os = "android", test))]
@@ -348,12 +349,14 @@ pub(super) struct State {
     /// production, under the agent): what a replacement runner is told.
     target: Option<&'static str>,
     bound: Option<(Vec<String>, Vec<String>)>,
+    pub(super) rust_native: exact_runner::RustNativeSession,
 }
 
 impl State {
     pub(super) fn new() -> Self {
         Self {
             android_tab_back: cfg!(target_os = "android"),
+            rust_native: exact_runner::RustNativeSession::new(crate::app::take_boot_rust_native()),
             ..Self::default()
         }
     }
@@ -679,6 +682,7 @@ impl<D: DataSource> Presenter<D> {
         if let Some((real, under)) = self.requests.bound.take() {
             self.bind_modules(real, under);
         }
+        self.install_rust_native();
     }
 
     /// The session ends: each package instance's `destroy`.

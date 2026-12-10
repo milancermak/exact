@@ -107,6 +107,7 @@ fn hand_out<D: DataSource>(runner: &mut Runner<D>, executor: &Executor, held: &m
                     .unwrap_or_else(|| match r.request.continuation {
                         Some(t) => runner.dispatch_work(t),
                         None if r.request.is_native() => runner.native_work(&r.request),
+                        None if r.request.is_rust_native() => runner.rust_native_work(&r.request),
                         None => Dispatch::Missing,
                     });
             run(runner, executor, held, r, dispatch);

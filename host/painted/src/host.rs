@@ -15,6 +15,8 @@ mod canvas;
 mod navigation_ops;
 #[path = "host_replies.rs"]
 mod replies;
+#[path = "host_rust_native.rs"]
+mod rust_native;
 use crate::paint::Presented;
 use exact_kernel::motion::{motion_node, MotionSync, PaintMotion};
 use exact_kernel::{Kernel, NodeKey, TextMeasurer, ViewId};

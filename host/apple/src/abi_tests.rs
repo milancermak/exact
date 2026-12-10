@@ -17,6 +17,8 @@ mod long_poll;
 mod native_settle;
 #[path = "abi_refusal_tests.rs"]
 mod refusals;
+#[path = "abi_rust_native_tests.rs"]
+mod rust_native;
 #[path = "abi_wake_tests.rs"]
 mod wake;
 

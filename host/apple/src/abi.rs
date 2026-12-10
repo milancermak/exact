@@ -14,6 +14,7 @@
 //! each process links one app archive because the C names are fixed.
 mod control_text;
 mod navigation;
+mod rust_native;
 mod share;
 use crate::host::{Host, PlanBytes};
 use crate::measure::{install_fonts, CallbackMeasurer, FontsFn, MeasureFn};
@@ -69,6 +70,7 @@ pub struct Bridge<D: DataSource> {
     /// activated source's native slot, so it outlives activations.
     app_module: crate::app_module::Later,
     app_call: Option<exact_runner::NativeCall>,
+    rust_native: exact_runner::RustNativeSession,
     binding_observer: Option<exact_runner::Announce>,
     binding_target: Option<(usize, usize)>,
     /// The extensions the app's module binds (`bind_extensions`), as given.
@@ -144,6 +146,7 @@ impl<D: DataSource> Bridge<D> {
             start_on_frame: false,
             app_module: crate::app_module::Later::new(),
             app_call: None,
+            rust_native: exact_runner::RustNativeSession::new(None),
             binding_observer: None,
             binding_target: None,
             bound: None,
@@ -284,6 +287,7 @@ impl<D: DataSource> Bridge<D> {
             parked,
             wake,
             links,
+            rust_native,
             ..
         } = self;
         // A widget's entry starts its own executor when the archive links
@@ -327,6 +331,9 @@ impl<D: DataSource> Bridge<D> {
                 if Self::host_request_arm(h, x, &mut presenter, &r) {
                     continue;
                 }
+                let Some(r) = Self::rust_native_or_defer(h, x, parked, rust_native, r) else {
+                    continue;
+                };
                 let dispatch = match r.request.continuation {
                     Some(token) => h.dispatch_work(token),
                     None if r.request.is_native() => h.native_work(&r.request),
@@ -561,12 +568,13 @@ impl<D: DataSource> Bridge<D> {
         }
     }
 
-    fn adopt_app_module(&self) {
+    fn adopt_app_module(&mut self) {
         if let Some(host) = &self.host {
             let slot = host.native_slot();
             slot.host(self.app_module.handler());
             slot.host_call(self.app_call.clone());
         }
+        self.adopt_rust_native();
     }
 
     /// The presenter has painted this session: evaluate the deferred logic
@@ -593,6 +601,7 @@ impl<D: DataSource> Bridge<D> {
         let host = self.host.as_mut().expect("checked");
         host.runner_mut().release_modules();
         let out = host.activate_data();
+        self.adopt_rust_native();
         self.emit(out)
     }
 

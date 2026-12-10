@@ -1048,6 +1048,7 @@ mod tests {
             updates: None,
             hatches: None,
             packages: Vec::new(),
+            rust_native: None,
             clock_started: None,
         }
     }

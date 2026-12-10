@@ -359,7 +359,7 @@ fn build_sources(
     contract::native::write_desktop_hatches(platform, app, &target, &out)?;
     if platform == "linux" {
         let main = compat.linux_main(
-            "exact_painted::Composed { packages: exact_packages(), hatches: exact_hatches() }",
+            "exact_painted::Composed { packages: exact_packages(), hatches: exact_hatches(), ..Default::default() }",
         );
         replace_changed(&out.join("linux.rs"), main.as_bytes())?;
     }

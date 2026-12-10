@@ -920,6 +920,9 @@ impl<D: DataSource> Presenter<D> {
         if refused {
             return;
         }
+        if !self.host.data_pending() {
+            self.install_rust_native();
+        }
         if activating && !self.host.data_pending() {
             self.collection.data_ready();
             self.queue_collections();

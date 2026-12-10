@@ -12,11 +12,23 @@ macro_rules! host {
     ($data:ty, $plan:expr, $compat:expr $(; linked = $linked:expr)?) => {
         $crate::host!($data, $plan, $compat, None, ::std::ptr::null() $(; linked = $linked)?);
     };
+    ($data:ty, $plan:expr, $compat:expr; linked = $linked:expr, rust_native = $rn:expr) => {
+        $crate::host!(@core $data, $plan, $compat, None, ::std::ptr::null(), || <$data as ::std::default::Default>::default(), None, $linked, $rn);
+    };
+    ($data:ty, $plan:expr, $compat:expr; rust_native = $rn:expr) => {
+        $crate::host!($data, $plan, $compat, None, ::std::ptr::null(), || <$data as ::std::default::Default>::default(), None; rust_native = $rn);
+    };
     ($data:ty, $plan:expr, $compat:expr, $delivery:expr, $api:expr $(; linked = $linked:expr)?) => {
         $crate::host!($data, $plan, $compat, $delivery, $api, || <$data as ::std::default::Default>::default() $(; linked = $linked)?);
     };
     ($data:ty, $plan:expr, $compat:expr, $delivery:expr, $api:expr, $new:expr; linked = $linked:expr) => {
-        $crate::host!(@core $data, $plan, $compat, $delivery, $api, $new, None, $linked);
+        $crate::host!(@core $data, $plan, $compat, $delivery, $api, $new, None, $linked, None);
+    };
+    ($data:ty, $plan:expr, $compat:expr, $delivery:expr, $api:expr, $new:expr; linked = $linked:expr, rust_native = $rn:expr) => {
+        $crate::host!(@core $data, $plan, $compat, $delivery, $api, $new, None, $linked, $rn);
+    };
+    ($data:ty, $plan:expr, $compat:expr, $delivery:expr, $api:expr, $new:expr; rust_native = $rn:expr) => {
+        $crate::host!($data, $plan, $compat, $delivery, $api, $new, None; rust_native = $rn);
     };
     ($data:ty, $plan:expr, $compat:expr, $delivery:expr, $api:expr, $new:expr) => {
         $crate::host!($data, $plan, $compat, $delivery, $api, $new, None);
@@ -29,7 +41,20 @@ macro_rules! host {
             $linked.has($crate::link::Capability::ContentRegions),
             "an entry that registers a content region links `content_regions`: name it in app.json's `link`"
         );
-        $crate::host!(@core $data, $plan, $compat, $delivery, $api, $new, $region, $linked);
+        $crate::host!(@core $data, $plan, $compat, $delivery, $api, $new, $region, $linked, None);
+    };
+    ($data:ty, $plan:expr, $compat:expr, $delivery:expr, $api:expr, $new:expr, $region:expr; linked = $linked:expr, rust_native = $rn:expr) => {
+        const _: () = assert!(
+            $linked.has($crate::link::Capability::ContentRegions),
+            "an entry that registers a content region links `content_regions`: name it in app.json's `link`"
+        );
+        $crate::host!(@core $data, $plan, $compat, $delivery, $api, $new, $region, $linked, $rn);
+    };
+    ($data:ty, $plan:expr, $compat:expr, $delivery:expr, $api:expr, $new:expr, $region:expr; rust_native = $rn:expr) => {
+        $crate::grouped_list_exports!(); $crate::markup_exports!(); $crate::presence_exports!();
+        $crate::svg_exports!(); $crate::content_region_exports!(); $crate::canvas_exports!();
+        $crate::frame_health_exports!();
+        $crate::host!(@core $data, $plan, $compat, $delivery, $api, $new, $region, $crate::link::ALL, $rn);
     };
     ($data:ty, $plan:expr, $compat:expr, $delivery:expr, $api:expr, $new:expr, $region:expr) => {
         $crate::grouped_list_exports!();
@@ -40,9 +65,9 @@ macro_rules! host {
         $crate::canvas_exports!();
         $crate::frame_health_exports!();
 
-        $crate::host!(@core $data, $plan, $compat, $delivery, $api, $new, $region, $crate::link::ALL);
+        $crate::host!(@core $data, $plan, $compat, $delivery, $api, $new, $region, $crate::link::ALL, None);
     };
-    (@core $data:ty, $plan:expr, $compat:expr, $delivery:expr, $api:expr, $new:expr, $region:expr, $linked:expr) => {
+    (@core $data:ty, $plan:expr, $compat:expr, $delivery:expr, $api:expr, $new:expr, $region:expr, $linked:expr, $rust_native:expr) => {
         /// Link this archive's style grammars now, as a session's boot does:
         /// for a caller that reads style values through an export before any
         /// session, as the XCTest bundle's install hook does
@@ -137,7 +162,10 @@ macro_rules! host {
         pub extern "C" fn exact_create() -> u32 {
             $crate::link::set($linked);
             let id = EXACT_RUNTIMES.with(|r| r.borrow_mut().create_linked(EXACT_LINKS));
-            $crate::abi::with_entry(&EXACT_RUNTIMES, id, |e| e.bridge.set_content_region($region));
+            $crate::abi::with_entry(&EXACT_RUNTIMES, id, |e| {
+                e.bridge.set_content_region($region);
+                e.bridge.set_rust_native($rust_native);
+            });
             id
         }
 

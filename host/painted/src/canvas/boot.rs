@@ -15,12 +15,37 @@ impl<D: DataSource + Default> CanvasHost<D> {
     /// whose bake has a store passes its opener and the reader's no-backup
     /// directory (LLP 1030.006 D3): the selected generation boots, and one
     /// at store `"0"` passes none.
+    /// Boot `D`'s app in a window of `size` pixels at `scale` pixels per point.
     pub fn boot(
         plan: &'static [u8],
         compat: &'static str,
         size: (u32, u32),
         scale: f32,
         hatches: Option<crate::hatches::Install>,
+        updates: Option<(Opener, &Path)>,
+        fold_accents: Option<exact_runner::AccentFold>,
+    ) -> Result<CanvasHost<D>, String> {
+        Self::boot_composed(
+            plan,
+            compat,
+            size,
+            scale,
+            crate::app::Composed {
+                hatches,
+                ..Default::default()
+            },
+            updates,
+            fold_accents,
+        )
+    }
+
+    /// Boot `D`'s app with precomposed hatches, packages, and `rust.native`.
+    pub fn boot_composed(
+        plan: &'static [u8],
+        compat: &'static str,
+        size: (u32, u32),
+        scale: f32,
+        composed: crate::app::Composed,
         updates: Option<(Opener, &Path)>,
         fold_accents: Option<exact_runner::AccentFold>,
     ) -> Result<CanvasHost<D>, String> {
@@ -79,7 +104,19 @@ impl<D: DataSource + Default> CanvasHost<D> {
         )?;
         // Motion lowering reads this after the requested painter has been checked.
         std::env::set_var("EXACT_PAINTER", "canvas");
-        (config.scale, config.hatches, config.clock_started) = (scale, hatches, Some(started));
+        (
+            config.scale,
+            config.hatches,
+            config.packages,
+            config.rust_native,
+            config.clock_started,
+        ) = (
+            scale,
+            composed.hatches,
+            composed.packages,
+            composed.rust_native,
+            Some(started),
+        );
         super::present::await_present();
         if config.entry.is_some() {
             crate::executor::drop_launch_preloads();

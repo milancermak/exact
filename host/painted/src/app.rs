@@ -353,6 +353,8 @@ pub struct Config {
     /// The packages the app's build composed (LLP 1133.022 D10 item 5),
     /// bound at boot.
     pub packages: Vec<crate::package::Entry>,
+    /// Optional host-pinned `rust.native` runtime, initialized lazily after first pixel.
+    pub rust_native: Option<crate::rust_native::Install>,
     /// Where the display's live clock reads zero, when one will own time:
     /// a fresh boot starts the runner's clock at its reading then, so a
     /// slow start (a plan fetched from a URL) does not fire the boot's
@@ -607,6 +609,7 @@ impl Config {
             updates: None,
             hatches: None,
             packages: Vec::new(),
+            rust_native: None,
             clock_started: None,
             #[cfg(target_os = "macos")]
             painted_boot: None,
@@ -706,6 +709,12 @@ thread_local! {
     /// is the agent's from its first commit, so a request its boot makes (a
     /// sign-in, a share) is held as a later one is (LLP 1146 D4).
     pub(crate) static AGENT_BOOT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static BOOT_RUST_NATIVE: std::cell::RefCell<Option<crate::rust_native::Install>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+pub(crate) fn take_boot_rust_native() -> Option<crate::rust_native::Install> {
+    BOOT_RUST_NATIVE.with_borrow_mut(Option::take)
 }
 
 /// Process-clock phases for the carrier's explicit startup measurement.
@@ -868,6 +877,7 @@ pub(crate) fn boot_presenter_with_roster<D: DataSource + Default>(
     let (dev_url, dev_said) = (config.dev_url.clone(), config.dev_said.clone());
     let hatches = config.hatches;
     let packages = config.packages.clone();
+    let rust_native = config.rust_native.clone();
     let launch_documents = std::mem::take(&mut config.launch_documents);
     let delivered = |mut booted: (Presenter<D>, Option<String>),
                      updates: Option<Box<dyn Store>>,
@@ -876,6 +886,7 @@ pub(crate) fn boot_presenter_with_roster<D: DataSource + Default>(
         // adapter must never reintroduce intermediate embedded answers.
         booted.0.set_updates(updates);
         booted.0.set_hatches(hatches);
+        booted.0.set_rust_native(rust_native.clone());
         if let Some(target) = shell_target {
             booted.0.say_target(target);
         }
@@ -939,7 +950,8 @@ pub(crate) fn boot_presenter_with_roster<D: DataSource + Default>(
                 clock: clock(),
                 ..launch_facts.clone()
             };
-            exact_runner::time::launching_with(launch, || {
+            BOOT_RUST_NATIVE.with_borrow_mut(|slot| *slot = rust_native.clone());
+            let out = exact_runner::time::launching_with(launch, || {
                 Presenter::boot_selected(
                     #[cfg(target_os = "macos")]
                     if let Some(ready) = config.painted_boot.as_deref() {
@@ -966,7 +978,9 @@ pub(crate) fn boot_presenter_with_roster<D: DataSource + Default>(
                     painter,
                     config.services,
                 )
-            })
+            });
+            let _ = take_boot_rust_native();
+            out
         });
     match booted {
         Ok(mut value) => {
@@ -998,7 +1012,8 @@ pub(crate) fn boot_presenter_with_roster<D: DataSource + Default>(
                 clock: clock(),
                 ..launch_facts
             };
-            exact_runner::time::launching_with(launch, || {
+            BOOT_RUST_NATIVE.with_borrow_mut(|slot| *slot = rust_native.clone());
+            let out = exact_runner::time::launching_with(launch, || {
                 Presenter::boot_selected(
                     #[cfg(target_os = "macos")]
                     config
@@ -1020,11 +1035,14 @@ pub(crate) fn boot_presenter_with_roster<D: DataSource + Default>(
                     painter,
                     config.services,
                 )
-            })
-            .map(|v| delivered(v, updates, None))
-            .map_err(|baked_error| {
-                format!("fetched plan refused: {fetched_error}; baked plan refused: {baked_error}")
-            })
+            });
+            let _ = take_boot_rust_native();
+            out.map(|v| delivered(v, updates, None))
+                .map_err(|baked_error| {
+                    format!(
+                        "fetched plan refused: {fetched_error}; baked plan refused: {baked_error}"
+                    )
+                })
         }
     }
 }
@@ -1036,6 +1054,8 @@ pub struct Composed {
     pub hatches: Option<crate::hatches::Install>,
     /// Its packages' implementations for this platform.
     pub packages: Vec<crate::package::Entry>,
+    /// Optional host-pinned `rust.native` runtime (`rust.native` in `app.json`).
+    pub rust_native: Option<crate::rust_native::Install>,
 }
 
 static ROW_REUSE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);

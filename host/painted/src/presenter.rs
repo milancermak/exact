@@ -1120,6 +1120,9 @@ impl<D: DataSource> Presenter<D> {
                 self.executor.notify();
                 continue;
             }
+            let Some(r) = self.defer_or_take_rust_native(r) else {
+                continue;
+            };
             let dispatch = match r.request.continuation {
                 Some(token) => self.host.dispatch_work(token),
                 None if r.request.is_native() => self.host.native_work(&r.request),

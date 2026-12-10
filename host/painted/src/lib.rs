@@ -97,6 +97,12 @@ pub use portal::transfer as file_transfer;
 pub mod presence_secrets;
 pub mod presenter;
 pub mod raster;
+/// Host-pinned `rust.native` runtime traits and context (`exact_runner`).
+pub mod rust_native {
+    pub use exact_runner::{
+        rust_native as install, NativeContext, RustNative, RustNativeInstall as Install,
+    };
+}
 mod safe_area;
 mod scroll_anchor;
 mod snap_changes;

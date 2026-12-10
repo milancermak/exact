@@ -57,6 +57,12 @@ pub mod documents;
 pub mod executor;
 /// The frame-health reducer, shared with the Android host (LLP 1079.000 §5.1).
 pub use exact_runner::{frame_health, frame_health_exports};
+/// Host-pinned `rust.native` runtime traits and context (`exact_runner`).
+pub mod rust_native {
+    pub use exact_runner::{
+        rust_native as install, NativeContext, RustNative, RustNativeInstall as Install,
+    };
+}
 pub mod geometry;
 pub mod gradient;
 pub mod host;

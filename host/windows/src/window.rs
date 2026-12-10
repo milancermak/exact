@@ -254,6 +254,7 @@ pub(super) fn run<D: DataSource + Default + 'static, const DEVELOPMENT: bool>(
     // The presenter makes the hatches' value after its first frame is shown.
     config.hatches = composed.hatches;
     config.packages = composed.packages;
+    config.rust_native = composed.rust_native;
     let first_tap = std::env::var("EXACT_AGENT_WINDOW_TAP").ok();
     if first_tap.is_some()
         && frame_limit.is_none()

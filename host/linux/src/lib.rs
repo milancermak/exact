@@ -161,6 +161,7 @@ fn run_composed_with<D: DataSource + Default>(
     config.content_region = region;
     config.hatches = composed.hatches;
     config.packages = composed.packages;
+    config.rust_native = composed.rust_native;
     run_config::<D>(&mut config, started)
 }
 

@@ -56,6 +56,7 @@ pub fn run_composed<D: DataSource + Default>(
     config.read_linux_launch();
     config.hatches = composed.hatches;
     config.packages = composed.packages;
+    config.rust_native = composed.rust_native;
     let base = exact_painted::picker::xdg_base("XDG_DATA_HOME", ".local/share");
     match Updates::open(compat, baked, &config.assets, base.as_deref()) {
         Ok(updates) => config.use_updates(Box::new(updates), baked),

@@ -484,7 +484,7 @@ impl<D: DataSource> Bridge<D> {
     /// (`commit_plan`), since the app's module, made once a session, does not
     /// bind them again.
     pub(super) fn rebind(&mut self) {
-        let Some(text) = self.bound.as_deref() else {
+        let Some(text) = self.bound.clone() else {
             return;
         };
         let (agent, real): (Vec<&str>, Vec<&str>) = (text.lines())

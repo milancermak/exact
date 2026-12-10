@@ -21,10 +21,10 @@ pub static HOOKS: exact_apple::delivery::Hooks = exact_apple::delivery::Hooks {
 /// does for a bytecode module; without it the source is `Default`.
 #[macro_export]
 macro_rules! host {
-    ($data:ty, $plan:expr, $compat:expr $(; linked = $linked:expr)?) => {
-        $crate::host!($data, $plan, $compat, || <$data as ::std::default::Default>::default() $(; linked = $linked)?);
+    ($data:ty, $plan:expr, $compat:expr $(; $($tail:tt)*)?) => {
+        $crate::host!($data, $plan, $compat, || <$data as ::std::default::Default>::default() $(; $($tail)*)?);
     };
-    ($data:ty, $plan:expr, $compat:expr, $new:expr $(; linked = $linked:expr)?) => {
+    ($data:ty, $plan:expr, $compat:expr, $new:expr $(; $($tail:tt)*)?) => {
         mod exact_delivery_adapter {
             use super::*;
             extern "C" fn input(n: usize) -> *mut u8 {
@@ -93,7 +93,7 @@ macro_rules! host {
             Some(&$crate::HOOKS),
             &exact_delivery_adapter::API,
             $new
-            $(; linked = $linked)?
+            $(; $($tail)*)?
         );
     };
 }
