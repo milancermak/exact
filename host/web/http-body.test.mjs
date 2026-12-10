@@ -1462,10 +1462,24 @@ test('exact-rust: fails with Unsupported (kind 3) on web hosts and refuses HTTP-
   );
   assert.equal(out.kind, 3);
   assert.match(new TextDecoder().decode(out.body), /rust\.native/);
+  for (const bad of [
+    { method: 'POST', url: 'exact-rust:', headers: [], body: '', scope: 'bogus.grant', nativeHttp: 'independent', maxResponseBytes: 1024 },
+    { method: 'POST', url: 'exact-rust:', headers: [], body: '', nativeHttp: 'independent', maxResponseBytes: 0 },
+    { method: 'POST', url: 'exact-rust:', headers: [], body: '', stream: true, nativeHttp: 'independent', maxResponseBytes: 1024 },
+  ]) {
+    assert.equal((await request(bad, { grantSet, controllers: new Set(), controller: new AbortController() })).kind, 2);
+  }
 
   const { createRequestExecutor } = await import('../web-js/admission.js');
-  const run = createRequestExecutor('test.webjs.rustnative', '');
+  const run = createRequestExecutor('test.webjs.rustnative', grantSet);
   const jsOut = await run({ method: 'POST', url: 'exact-rust:', headers: [], raw: new Uint8Array([0xff, 0x00, 0xa1]) });
   assert.equal(jsOut.failed, 3);
   assert.match(jsOut.message, /rust\.native/);
+  for (const bad of [
+    { method: 'POST', url: 'exact-rust:', headers: [], scope: 'bogus.grant', raw: new Uint8Array() },
+    { method: 'POST', url: 'exact-rust:', headers: [], maxResponseBytes: 0, raw: new Uint8Array() },
+    { method: 'POST', url: 'exact-rust:', headers: [], stream: true, raw: new Uint8Array() },
+  ]) {
+    assert.equal((await run(bad)).failed, 2);
+  }
 });

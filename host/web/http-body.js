@@ -680,22 +680,23 @@ export async function request(op, { grantSet, loadPageNative, moduleLoader, loca
   // `exactStreamOpen` (LLP 1016.000 D12): only an HTTP(S) event or byte stream takes it.
   if (op.streamOpen && (!op.stream || op.longPoll || op.upload || socket || (/^[a-z][a-z0-9+.-]*:/i.test(url) && !/^https?:/i.test(url))))
     return failed(2, 'exactStreamOpen: only an HTTP event or byte stream takes exactStreamOpen');
-  if (rustNative) return failed(3, 'no rust.native module here takes calls');
   if (invalid) return failed(2, invalid);
-  const grant = native || asset ? null : admittingGrant(effective, url, socket ? 'websocket' : 'fetch');
+  const grant = native || rustNative || asset ? null : admittingGrant(effective, url, socket ? 'websocket' : 'fetch');
   const self = globalThis.__exactFetchSelf !== false && isSelfGrant(effective, grant);
-  if (!native && !asset && !grant) {
+  if (!native && !rustNative && !asset && !grant) {
     if (globalThis.__exactRender && admittingGrant(effective, url, socket ? 'websocket' : 'fetch', false))
       return { refused: "fetch() outside the render server's grants" };
     return failed(2, globalThis.__exactFetchSelf !== false && !socket && selfWithoutPage(effective, url) ? "outside the app's grants (net.fetch): net.fetch self needs a trusted HTTP(S) page URL" : `outside the app's grants (${capability})`);
   }
   // LLP 1133.036 D6: a tool's, a wake's or the device's reach to a less public address space waits for the person.
-  const unreached = native || asset ? null : reachRefusal(url, op.origin, op.reachState);
+  const unreached = native || rustNative || asset ? null : reachRefusal(url, op.origin, op.reachState);
   if (unreached) return failed(2, `NotAllowedError: ${unreached}`);
   // The line that admitted a stream, for `state.streams`.
   if (op.stream && grant) controller.grant = grant;
   // A body written to a file (`exactBodyTo`) may name up to 1 GiB: it is not held in memory.
   if (op.nativeHttp === 'independent' && (!Number.isInteger(op.maxResponseBytes) || op.maxResponseBytes < 1 || op.maxResponseBytes > (op.bodyTo == null ? 64 : 1024) * 1024 * 1024)) return failed(2, 'invalid independent HTTP response limit');
+  if (op.stream && (native || rustNative)) return failed(2, 'a stream is independent HTTP (LLP 1016.000)');
+  if (rustNative) return failed(3, 'no rust.native module here takes calls');
   if (native) {
     let response;
     try {

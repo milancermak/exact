@@ -381,20 +381,33 @@ fn rust_native_and_its_dependencies_stay_outside_ota_compat_closure() {
             "mode={mode}: editing rust.native or its deps must not rotate compat id"
         );
 
-        // Receipt graph requires rustNative on native so an older cohort without it cannot take a bundle.
+        // Receipt graph requires rustNative AND Apple `io` even when evaluated against an
+        // older pre-rust.native cohort's inputs (`old_inputs` lacking `rustNative`).
         let plan_bytes = contract::compile("component App\n  view\n    text \"hi\"\n")
             .unwrap()
             .encode();
-        let graph =
-            crate::receipt::plan_graph(&plan_bytes, &before_inputs, "aarch64-apple-ios", &dir)
-                .unwrap();
+        let mut old_inputs = before_inputs.clone();
+        old_inputs.as_object_mut().unwrap().remove("rustNative");
+        let graph = crate::receipt::plan_graph(&plan_bytes, &old_inputs, "aarch64-apple-ios", &dir)
+            .unwrap();
         assert_eq!(
             graph["artifacts"][0]["requires"]["rustNative"],
             before_inputs["rustNative"]
         );
+        let apple_uses: Vec<&str> = graph["artifacts"][0]["requires"]["appleUses"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|v| v.as_str())
+            .collect();
+        assert!(
+            apple_uses.contains(&"io"),
+            "mode={mode}: plan_graph against pre-rust.native cohort must still require io: {apple_uses:?}"
+        );
 
         // Removing or changing rust.native in app.json DOES rotate the native binary cohort
-        // while leaving the Web compat id unchanged.
+        // while leaving the Web compat id unchanged, and emits `requires.rustNative = null`
+        // on native so older rust.native cohorts refuse post-removal bundles.
         std::fs::write(
             dir.join("app.json"),
             format!(
@@ -407,6 +420,14 @@ fn rust_native_and_its_dependencies_stay_outside_ota_compat_closure() {
             id(&dir, "ios"),
             "mode={mode}: removing rust.native must rotate native compat id"
         );
+        let removed_native_graph =
+            crate::receipt::plan_graph(&plan_bytes, &before_inputs, "aarch64-apple-ios", &dir)
+                .unwrap();
+        assert_eq!(
+            removed_native_graph["artifacts"][0]["requires"].get("rustNative"),
+            Some(&serde_json::Value::Null),
+            "mode={mode}: removing rust.native must require null on native so older rust.native cohorts refuse OTA"
+        );
         let web_after_manifest = contract::Manifest::read(&dir).unwrap();
         let web_after = crate::compatibility_id(
             &dir,
@@ -417,6 +438,19 @@ fn rust_native_and_its_dependencies_stay_outside_ota_compat_closure() {
             false,
         )
         .unwrap();
+        let removed_web_graph = crate::receipt::plan_graph(
+            &plan_bytes,
+            &web_after.inputs,
+            "wasm32-unknown-unknown",
+            &dir,
+        )
+        .unwrap();
+        assert!(
+            removed_web_graph["artifacts"][0]["requires"]
+                .get("rustNative")
+                .is_none(),
+            "mode={mode}: web receipt must omit rustNative"
+        );
         assert_eq!(
             web_compat.id, web_after.id,
             "mode={mode}: web compat id must ignore rust.native"

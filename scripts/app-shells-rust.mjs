@@ -64,7 +64,13 @@ export function rustDataOf(manifest) {
 export function rustNativeOf(manifest) {
   const native = manifest.rust?.native;
   if (native === undefined) return null;
-  return parseRustCrate(native, 'rust.native', false);
+  const parsed = parseRustCrate(native, 'rust.native', false);
+  const data = rustDataOf(manifest);
+  if (!data) throw new Error('app.json rust.native requires rust.data');
+  if (data.krate === parsed.krate) {
+    throw new Error(`app.json's rust.native.crate (${parsed.krate}) must be a separate crate from rust.data.crate`);
+  }
+  return parsed;
 }
 
 /** Emit `fn exact_rust_native()` for a generated mixed-app native shell (`exact_painted`). */

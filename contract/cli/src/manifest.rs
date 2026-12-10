@@ -431,13 +431,25 @@ impl Manifest {
         }
     }
 
-    /// Host-pinned `rust.native`: optional native runtime crate linked into native host shells
-    /// only (excluded from `wasm32` / Web and OTA compatibility closures).
+    /// Host-pinned `rust.native`: optional native runtime crate (requires `rust.data`),
+    /// linked into native host shells only (never compiled to `wasm32` and omitted on Web).
+    /// Changing this declaration rotates the native binary cohort; editing the crate's
+    /// implementation or dependencies stays outside the OTA compatibility closure.
     pub fn rust_native(&self) -> Result<Option<RustNative>, String> {
-        match self.json.pointer("/rust/native") {
-            None => Ok(None),
-            Some(value) => RustNative::from_json(value).map(Some),
+        let Some(value) = self.json.pointer("/rust/native") else {
+            return Ok(None);
+        };
+        let native = RustNative::from_json(value)?;
+        let Some(data) = self.rust_data()? else {
+            return Err("rust.native requires rust.data in app.json".into());
+        };
+        if data.krate == native.krate {
+            return Err(format!(
+                "rust.native.crate ({}) must be a separate crate from rust.data.crate",
+                native.krate
+            ));
         }
+        Ok(Some(native))
     }
 
     /// `share_target` when it registers on `platform` (LLP 1133.024 D1); always
@@ -1346,8 +1358,13 @@ mod rust_data_tests {
         };
         let err = colliding.rust_mode("ios", true).unwrap_err();
         assert!(err.contains("separate crate"), "{err}");
+        let direct_colliding_err = colliding.rust_native().unwrap_err();
+        assert!(
+            direct_colliding_err.contains("separate crate"),
+            "{direct_colliding_err}"
+        );
 
-        // rust.native without rust.data must be rejected.
+        // rust.native without rust.data must be rejected both by rust_mode() and directly by rust_native().
         let orphan = Manifest {
             json: serde_json::json!({
                 "rust": {
@@ -1360,6 +1377,11 @@ mod rust_data_tests {
         };
         let err = orphan.rust_mode("ios", true).unwrap_err();
         assert!(err.contains("requires rust.data"), "{err}");
+        let direct_orphan_err = orphan.rust_native().unwrap_err();
+        assert!(
+            direct_orphan_err.contains("requires rust.data"),
+            "{direct_orphan_err}"
+        );
 
         // Literal constructor argument validation must reject unescaped interior quotes and code injection.
         for bad_source in [

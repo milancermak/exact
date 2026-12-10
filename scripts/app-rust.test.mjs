@@ -11,7 +11,7 @@ import { authoredWorkspace } from './cargo-check.mjs';
 import { buildModule } from '../host/web-js/module.mjs';
 import { hostTriple } from './tools.mjs';
 import { refreshCargoRustBindings } from './cargo-dep-info.mjs';
-import { readManifest, resolveApp, rustPolicy } from './app.mjs';
+import { classifyArtifacts, readManifest, resolveApp, rustPolicy } from './app.mjs';
 import { linkCheckout } from './paths.mjs';
 import { linkable } from './linked-plan.mjs';
 import { webSourceRoots } from '../host/web/build.mjs';
@@ -577,11 +577,13 @@ test('rust.native schema, shell generation across all targets, web omission, and
     source: 'nativa_native::Runtime::new(7)',
   });
   assert.deepEqual(
-    rustNativeOf({ rust: { native: { crate: 'x-native', type: 'x_native::Runtime' } } }),
+    rustNativeOf({ rust: { data: { crate: 'x-data', type: 'x_data::App' }, native: { crate: 'x-native', type: 'x_native::Runtime' } } }),
     { krate: 'x-native', ty: 'x_native::Runtime', lib: 'x_native', source: 'x_native::Runtime::default()' },
   );
-  assert.throws(() => rustNativeOf({ rust: { native: { crate: 'x-native', type: 'Runtime' } } }), /rust\.native\.type/);
-  assert.throws(() => rustNativeOf({ rust: { native: { crate: 'x-native', type: 'x_native::Runtime', packages: [] } } }), /rust\.native takes/);
+  assert.throws(() => rustNativeOf({ rust: { native: { crate: 'x-native', type: 'x_native::Runtime' } } }), /requires rust\.data/);
+  assert.throws(() => rustNativeOf({ rust: { data: { crate: 'x-data', type: 'x_data::App' }, native: { crate: 'x-data', type: 'x_data::Runtime' } } }), /separate crate/);
+  assert.throws(() => rustNativeOf({ rust: { data: { crate: 'x-data', type: 'x_data::App' }, native: { crate: 'x-native', type: 'Runtime' } } }), /rust\.native\.type/);
+  assert.throws(() => rustNativeOf({ rust: { data: { crate: 'x-data', type: 'x_data::App' }, native: { crate: 'x-native', type: 'x_native::Runtime', packages: [] } } }), /rust\.native takes/);
 
   const root = resolve(import.meta.dir, '..');
   const scratch = realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-rust-native-e2e-')));
@@ -771,8 +773,30 @@ test('rust.native without rust.data is rejected by readManifest, rustPolicy, and
     assert.throws(() => readManifest(dir, 'orphan'), /requires rust\.data/);
     assert.throws(() => rustPolicy(manifest, 'macos', 'dev'), /requires rust\.data/);
     assert.throws(() => ensureShells(dir), /requires rust\.data/);
+    assert.throws(() => rustNativeOf(manifest), /requires rust\.data/);
   } finally {
     rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
+test('classifyArtifacts isolates adding, changing, and removing rustNative across native cohorts', () => {
+  const rnA = { crate: 'app-native', type: 'app_native::A', source: 'app_native::A::default()' };
+  const rnB = { crate: 'app-native', type: 'app_native::B', source: 'app_native::B::default()' };
+  const cohort = (inputs) => ({ sources: {}, binary: 'same', compat: { inputs: { store: { L: 'A' }, ...inputs } } });
+  const candidate = (requires) => ({ binary: { sha256: 'same' }, graph: { sources: {}, artifacts: [{ name: 'app.plan', requires }] } });
+
+  // Same rustNative (or both absent) stays OTA-deliverable.
+  assert.equal(classifyArtifacts(candidate({ rustNative: rnA }), cohort({ rustNative: rnA })).bundle, true);
+  assert.equal(classifyArtifacts(candidate({ rustNative: null }), cohort({})).bundle, true);
+  // Adding, changing, or removing rustNative refuses OTA onto mismatched native cohorts.
+  for (const [label, req, have] of [
+    ['added', { rustNative: rnA }, {}],
+    ['changed', { rustNative: rnB }, { rustNative: rnA }],
+    ['removed', { rustNative: null }, { rustNative: rnA }],
+  ]) {
+    const out = classifyArtifacts(candidate(req), cohort(have));
+    assert.equal(out.bundle, false, label);
+    assert.ok(out.needsBinary.some((line) => line.includes('rustNative')), `${label}: ${JSON.stringify(out)}`);
   }
 });
 

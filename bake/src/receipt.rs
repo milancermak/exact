@@ -766,6 +766,7 @@ pub fn plan_graph_entry(
     }
     crate::web_only::check(app, p, target, [&plan])?;
     let mut inputs = inputs.clone();
+    crate::compat::apply_rust_crates(&mut inputs, &manifest, check_platform.unwrap_or("web"))?;
     if !target.contains("watchos") {
         crate::icon_rules::raster_inputs(app, &mut inputs, [&plan])?;
     }
@@ -1144,7 +1145,7 @@ fn artifact_graph(
     // A purpose's text and the bundle's languages are in the installed
     // binary's Info.plist: a bundle whose purposes or tables differ is a
     // binary release (LLP 1069.008 D5).
-    for key in ["grantPurposes", "localizations", "watchSync", "rustNative"] {
+    for key in ["grantPurposes", "localizations", "watchSync"] {
         if inputs.get(key).is_some() {
             requires.insert(key.into(), inputs[key].clone());
         }
@@ -1154,6 +1155,12 @@ fn artifact_graph(
     // cohorts (LLP 1163.000 D2, LLP 1133.023 D8, LLP 1126.004 D3/D5).
     for key in ["alternateIcons", "faces", "controls"] {
         requires.insert(key.into(), inputs.get(key).cloned().unwrap_or(Value::Null));
+    }
+    if inputs["platform"] != "web" && !target.starts_with("wasm32") {
+        requires.insert(
+            "rustNative".into(),
+            inputs.get("rustNative").cloned().unwrap_or(Value::Null),
+        );
     }
     let rust = assets
         .iter()

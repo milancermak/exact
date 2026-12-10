@@ -38,7 +38,7 @@ mod widgets;
 pub(crate) use android::{
     android_linked, android_uses, entry_plans, is_android_widget, plan_extensions,
 };
-pub(crate) use runtime::TYPESCRIPT_RUNTIME;
+pub(crate) use runtime::{apply_rust_crates, TYPESCRIPT_RUNTIME};
 pub use runtime::{typescript_host_work, typescript_runtime_of};
 
 /// The C ABI's header, whose `EXACT_ABI_VERSION` is one of the numbers.

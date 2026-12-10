@@ -460,12 +460,16 @@ export function createRequestExecutor(appId, sourceSet, readBody = response => r
         : 'acknowledgeShare(id): id must be a canonical UUID string';
       return { status, headers: [['content-type', 'text/plain']], body: new TextEncoder().encode(msg) };
     }
-    if (req.url === 'exact-rust:') {
-      return { failed: 3, message: 'no rust.native module here takes calls' };
-    }
     const admitted = scopedGrantSet(sourceSet, req.scope);
     const why = grantError(admitted);
     if (why) return { failed: 2, message: why };
+    if (req.url === 'exact-rust:') {
+      if (req.stream) return { failed: 2, message: 'a stream is independent HTTP (LLP 1016.000)' };
+      if (req.maxResponseBytes != null && (!Number.isInteger(req.maxResponseBytes) || req.maxResponseBytes < 1 || req.maxResponseBytes > 64 * 1024 * 1024)) {
+        return { failed: 2, message: 'invalid independent HTTP response limit' };
+      }
+      return { failed: 3, message: 'no rust.native module here takes calls' };
+    }
     if (req.canvas) {
       if (globalThis.__exactRender) return { refused: 'canvas capture' };
       const active = controller?.active ?? (() => true), ready = rt.canvasCommitted(req.canvas.surface, active, { type: req.canvas.type, quality: req.canvas.quality });
